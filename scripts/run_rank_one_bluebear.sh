@@ -4,7 +4,7 @@
 #SBATCH --time=24:00:00
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
-#SBATCH --mem=96G
+#SBATCH --mem=240G
 #SBATCH --constraint=icelake
 #SBATCH --mail-type=END,FAIL
 
@@ -12,17 +12,18 @@
 #
 # WHY THIS EXISTS: run_rank_candidates_bluebear.sh loops all six targets in a
 # single job, which was fine on the 100k-per-class baseline but not on the 15x
-# brute-force data. Measured on job 62740406 (results/brute15_62368493):
-# target=lensed_ia alone peaked at 60 GB RSS (488k signal + 499k background
-# events held in memory), i.e. 94% of a 64 GB request. all_lensed pools ALL
-# FIVE lensed classes as signal (TARGET_SIGNAL_CLASSES in
-# investigate_contaminant_properties.py) with no subsampling -- 7.45 GB of
-# pickles vs 2.6 GB for lensed_Ia -- so it needs roughly 2x that peak and
-# would be OOM-killed inside the shared 64 GB job. Splitting also lets the
-# six targets run concurrently instead of serially at ~3h each.
+# brute-force data. Splitting also lets the six targets run concurrently.
 #
-# Override --mem on the sbatch line for the big targets:
-#   sbatch --mem=240G scripts/run_rank_one_bluebear.sh all_lensed <DATA> <OUT>
+# MEMORY: every target loads all ten class pickles, so the peak is set at load
+# time by the dataset's TOTAL pickle size, not by which target is ranked.
+# Measured peaks:
+#   results/brute15_62368493   (9.5 GB of pickles):  61 GB  (job 62740406)
+#   results/esstarget_62886623 (27 GB of pickles):  177 GB  (job 63814174)
+# i.e. ~6.5 GB RAM per GB of pickle. On esstarget, 96G and 128G requests were
+# OOM-killed while loading for every single-class target. The 240G default
+# fits both datasets; for a new dataset check `du -ch <DATA>/*.pkl` first and
+# override --mem on the sbatch line if it is larger:
+#   sbatch --mem=<N>G scripts/run_rank_one_bluebear.sh <TARGET> <DATA> <OUT>
 
 set -euo pipefail
 module purge
