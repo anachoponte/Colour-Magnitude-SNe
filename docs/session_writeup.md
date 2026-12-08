@@ -1,6 +1,6 @@
 # Session Writeup: Rate-Weighted Diagnostics, Purity Trade-offs, Visual Encodings, and Full-Trajectory Classifier Upgrades
 
-**Dataset:** `results/dual_59297152` on BlueBEAR (`1,000,000` simulated LSST supernovae across 10 classes: `100,000` per class for `lensed_Ia`, `lensed_sn1bc`, `lensed_sn2l`, `lensed_sn2n`, `lensed_sn2p` and their 5 `unlensed_*` counterparts, evaluated on a held-out 70/30 train/test split with physical annual LSST rate weights). **Findings 7-8 use a different dataset:** `results/brute15_62368493` (`1.5M` attempts per class, OpSim `baseline_v5.3.5_10yrs.db`, three-way train/calib/val split, annual rates derived from the simulation). Their absolute rates are not comparable to Findings 1-6.
+**Dataset:** `results/dual_59297152` on BlueBEAR (`1,000,000` simulated LSST supernovae across 10 classes: `100,000` per class for `lensed_Ia`, `lensed_sn1bc`, `lensed_sn2l`, `lensed_sn2n`, `lensed_sn2p` and their 5 `unlensed_*` counterparts, evaluated on a held-out 70/30 train/test split with physical annual LSST rate weights). **Findings 7-8 use a different dataset:** `results/brute15_62368493` (`1.5M` attempts per class, OpSim `baseline_v5.3.5_10yrs.db`, three-way train/calib/val split, annual rates derived from the simulation), and Finding 7's ESS-targeted check uses `results/esstarget_62886623` (same cadence, per-class budgets of `1.5-7.8M` attempts). Their absolute rates are not comparable to Findings 1-6.
 
 ---
 
@@ -18,9 +18,9 @@ Across this session, we audited, visualised, and substantially upgraded the LSST
 
 8. **Built the Ranked Candidate List the Previous Point Recommends, and Found Its Real Limit Is Simulation Sampling, Not the Classifier (`rank_candidates.py`):** Point 7 argued the classifier's value is a ranked list at a tunable FPR budget; `scripts/rank_candidates.py` builds it, on a proper three-way `train`/`calib`/`val` split, for all 6 targets (BlueBEAR job `62176559`). Two things came out of it. First, the **lift curve, not the FPR-budget table, is the deliverable**: a follow-up programme has a number of nights, not an FPR budget, and "if I review `N` candidates a year, how many lensed SNe do I get?" needs only the ordering -- no threshold calibration at all. Rate-weighted, `lensed_Ia` reviewing `10,000` candidates/yr (`10%` of the alert stream) recovers `~4/yr` of the `10/yr` that exist, and the ranking concentrates `~63x` more lensed Ia into the top `100/yr` than random selection would. `all_lensed` is far weaker at the sharp end (`1.6-9.8x` vs `38-83x`), because aggregating the four CC subtypes dilutes the top of the list with the ones the classifier separates worst -- for a small follow-up budget, targeting `lensed_Ia` specifically is the better configuration. Second, **of the 120 cumulative operating points (6 targets x 5 epochs x 4 budgets), the 38 that are statistically clean are *all* at the `10%` or `1%` budget; not one clean operating point exists at `0.1%` or `0.01%`, for any target at any epoch.** The script now reports this honestly in two distinct forms rather than hiding it -- `NOT RESOLVABLE` where the `calib` background ESS (`~1,856`, against a `0.54%` true FPR floor) cannot place the threshold at all, and `THIN SAMPLE` where it can but the yield past it rests on too few effective events (flagged if **any** of `n_tp`, `n_fp`, `tp_ess`, `fp_ess` falls below `MIN_SAMPLE_FOR_STATS = 10`). An earlier version snapped to the nearest achievable ROC point via `np.argmin(|fpr - target|)` and reported it as though the budget had been met; that was a reporting bug, fixed. The root cause is **importance-sampling proposal mismatch, not a classifier limit** -- every population is drawn uniformly in `(z, mu)` against a `mu^-3` target, giving `0.6-2.9%` ESS/raw on signal pools with the top `1%` of events carrying `55-62%` of all weight ([issue #37](https://github.com/anachoponte/Colour-Magnitude-SNe/issues/37)). This is **variance, not bias**: every number in Findings 2, 5 and 6 is unbiased, just noisier than its raw event count suggests. Two throwaway spikes measured the fix: a proposal matched to the **rate density** -- the intuitive answer -- *loses* for 8 of 10 classes including the background pool that gates the FPR budgets, because it concentrates draws where events are too faint to detect; the variance-optimal `p ∝ rate * sqrt(eps)` (Cauchy-Schwarz, `eps` = detection efficiency) wins for all 10 by `3.2-60.4x`. The spikes killed an already-written design for the losing proposal before any production code was touched. **Nothing in `cmsne/` has been changed and no number in this document depends on that work landing** -- see Findings 6 and 6a.
 
-9. **The Strict `0.1%` Budget Is Now Measured, Signal ESS Is the Binding Side, and Rates Are Derived From the Simulation (Finding 7):** Point 8 attributed the missing `0.1%`/`0.01%` operating points to importance-sampling proposal mismatch. That was right about the cause and wrong about the cure. The measurable-FPR floor is simply `MIN_SAMPLE_FOR_STATS / ESS_background` (`10/1,856 = 0.54%` on the baseline), and ESS is linear in `N` at fixed proposal. The `p ∝ rate*sqrt(eps)` design that point 8 recommended was **measured and rejected**: its gain at the `0.1%` background tail is `0.75x`, worse than uniform (`scripts/spike_tail_transfer.py`, job `62298093`). Brute force at `15x` (job `62368493`, `1.5M` attempts/class) was analysed once a transient `/rds` `ENOSPC` fault cleared. **`0.1%` is now resolvable for every target at every epoch, and 22 of 30 operating points there are clean, against 0 of 30 in Finding 6.** Background ESS clears the bar everywhere (`>= 10.6`). The 8 thin points are all thin on the *signal* side, in `lensed_sn2n`, `lensed_sn2p`, `lensed_sn2l` and `all_lensed` at `+0d`. Annual rates are now **derived from the simulation's own LTT weights rather than hardcoded** (`a11d2e6`, [issue #63](https://github.com/anachoponte/Colour-Magnitude-SNe/issues/63)): `lensed_Ia` `148.8/yr`, `all_lensed` `449.3/yr`, background `804,889/yr`. These replace the `10/yr`/`45/yr`/`100,000/yr` placeholders of points 2 and 8 for all 15x numbers. The old table took volumetric unlensed subtype fractions as the observed lensed composition, which got the subtype *ordering* wrong. Corrected `lensed_Ia` purity at `0.1%` FPR is `0.49 / 0.65 / 1.98 / 0.76 / 0.36%` across `+0/+3/+14/+30/+60d`, peaking at `8.3` true vs `413` false candidates/yr at `+14d`. `lensed_sn2l` (`0.40/yr`) is a null result at every budget and is reported as such. An ESS-targeted follow-up run with per-class budgets (`max(1, 13/worst_ESS)`) is in progress. Its first submission mis-mapped eight of ten budgets onto the wrong class (fixed in `5d3f600`, corrective jobs running), and **no number here depends on it yet**. `0.01%` is out of scope: it would need a `~55M`-attempt run. The earlier `54x` plan is superseded.
+9. **The Strict `0.1%` Budget Is Now Measured, Signal ESS Is the Binding Side, and Rates Are Derived From the Simulation (Finding 7):** Point 8 attributed the missing `0.1%`/`0.01%` operating points to importance-sampling proposal mismatch. That was right about the cause and wrong about the cure. The measurable-FPR floor is simply `MIN_SAMPLE_FOR_STATS / ESS_background` (`10/1,856 = 0.54%` on the baseline), and ESS is linear in `N` at fixed proposal. The `p ∝ rate*sqrt(eps)` design that point 8 recommended was **measured and rejected**: its gain at the `0.1%` background tail is `0.75x`, worse than uniform (`scripts/spike_tail_transfer.py`, job `62298093`). Brute force at `15x` (job `62368493`, `1.5M` attempts/class) was analysed once a transient `/rds` `ENOSPC` fault cleared. **`0.1%` is now resolvable for every target at every epoch, and 22 of 30 operating points there are clean, against 0 of 30 in Finding 6.** Background ESS clears the bar everywhere (`>= 10.6`). The 8 thin points are all thin on the *signal* side, in `lensed_sn2n`, `lensed_sn2p`, `lensed_sn2l` and `all_lensed` at `+0d`. Annual rates are now **derived from the simulation's own LTT weights rather than hardcoded** (`a11d2e6`, [issue #63](https://github.com/anachoponte/Colour-Magnitude-SNe/issues/63)): `lensed_Ia` `148.8/yr`, `all_lensed` `449.3/yr`, background `804,889/yr`. These replace the `10/yr`/`45/yr`/`100,000/yr` placeholders of points 2 and 8 for all 15x numbers. The old table took volumetric unlensed subtype fractions as the observed lensed composition, which got the subtype *ordering* wrong. Corrected `lensed_Ia` purity at `0.1%` FPR is `0.49 / 0.65 / 1.98 / 0.76 / 0.36%` across `+0/+3/+14/+30/+60d` on the 15x run. `lensed_sn2l` (`0.40/yr`) is a null result at every budget and is reported as such. **An ESS-targeted follow-up run** (per-class budgets `max(1, 13/worst_ESS)`, `results/esstarget_62886623`) **only partly worked.** `lensed_Ia` and `lensed_sn2p` now clear a signal ESS of `13` at every epoch; `lensed_sn1bc` and `all_lensed` miss it only at `+0d` (`11.2`, `11.1`), without being thin; `lensed_sn2n` and `lensed_sn2l` are still thin at `+0d`, `+3d` and `+14d`. Overall `22` of `30` points reach `13`, against `20` on the 15x run, and thin points drop from `8` to `6`. Generating `3.6-5.2x` more signal did **not** buy proportionally more ESS at the `0.1%` tail; at six points it fell. The rerun also moves the `lensed_Ia` purities to `1.00 / 0.64 / 0.92 / 0.54 / 0.32%`: on *identical* `lensed_Ia` data, the 15x run's `+14d` peak of `1.98%` was not reproduced, so the curve is flatter than the 15x numbers suggested. `0.01%` is out of scope: it would need a `~55M`-attempt run. The earlier `54x` plan is superseded.
 
-10. **The Most Common Lensed Supernova Is the One the Method Cannot Find (Finding 8):** With derived rates, `lensed_sn2n` is the **dominant lensed class**: `272.2/yr`, `1.83x` `lensed_Ia` and `61%` of all lensed SNe. It is also the class the colour method separates worst. TPR at `10%` FPR is `12-23%` (`21%` at `+30d`, against `lensed_Ia`'s `56%`). Its enrichment over random selection **never exceeds `2.3x` at any budget or epoch**, and is consistent with chance at strict budgets up to `+14d`. `lensed_Ia` reaches `19-107x` at `0.1%`. `0.1%` purity is `4.7-48x` lower than `lensed_Ia`'s depending on epoch (`0.020-0.076%` vs `0.36-1.98%`). This changes the paper's claim from "lensed SNe" to **lensed SNe Ia**, and means `all_lensed` is dominated by its weakest member: at `0.1%` FPR it recovers fewer true lensed SNe of any type (`0.33-2.67/yr`) than the `lensed_Ia`-only classifier recovers lensed Ia (`3.0-8.3/yr`). The `272.2/yr` rate itself is model-dependent (IIn luminosity function and template) and should be checked before it is quoted as an LSST prediction. The separation result is not rate-dependent.
+10. **The Most Common Lensed Supernova Is the One the Method Cannot Find (Finding 8):** With derived rates, `lensed_sn2n` is the **dominant lensed class**: `272.2/yr`, `1.83x` `lensed_Ia` and `61%` of all lensed SNe. It is also the class the colour method separates worst. TPR at `10%` FPR is `12-23%` (`21%` at `+30d`, against `lensed_Ia`'s `56%`). Its enrichment over random selection **never exceeds `2.3x` at any budget or epoch**, and is consistent with chance at strict budgets up to `+14d`. `lensed_Ia` reaches `19-107x` at `0.1%`. `0.1%` purity is `4.7-48x` lower than `lensed_Ia`'s depending on epoch (`0.020-0.076%` vs `0.36-1.98%`). This changes the paper's claim from "lensed SNe" to **lensed SNe Ia**, and means `all_lensed` is dominated by its weakest member: at `0.1%` FPR it recovers fewer true lensed SNe of any type (`0.33-2.67/yr`) than the `lensed_Ia`-only classifier recovers lensed Ia (`3.0-8.3/yr`). The ESS-targeted rerun confirms all of this: `lensed_sn2n` enrichment still never exceeds `3.0x`, and `all_lensed` still recovers fewer true lensed SNe at `0.1%` (`0.61-3.95/yr`) than `lensed_Ia` alone (`3.7-9.0/yr`) at every epoch. The `272.2/yr` rate itself is model-dependent (IIn luminosity function and template) and should be checked before it is quoted as an LSST prediction. The separation result is not rate-dependent.
 
 ---
 
@@ -381,11 +381,11 @@ overhead dominates.
 directory at `4.8%` of quota and including `rm`. Reads were unaffected and the
 generated data was intact. The fault cleared on its own; no support ticket was
 needed. `rank_candidates.py` then ran per target as jobs `62886633`-`62886638`
-(`scripts/run_rank_one_bluebear.sh`). Memory is dominated by the shared
-`~299k`-event background pool, not the signal class: every single-class job
-peaked at `61.2 GB`, so the script needs `96 GB` per target and `240 GB` for
-`all_lensed`. A `64 GB` allocation OOM-kills every target. Outputs are in
-`docs/figures/purity_investigation/brute15/`.
+(`scripts/run_rank_one_bluebear.sh`). Every target loads all ten class
+pickles, so peak memory is set at load time by the dataset's total pickle size,
+not by the target: `61.2 GB` on the 15x run (`9.5 GB` of pickles) and `177 GB`
+on the ESS-targeted run (`27 GB`). The launcher now defaults to `240 GB`
+(`c999647`). Outputs are in `docs/figures/purity_investigation/brute15/`.
 
 **Annual rates are now derived from the simulation, not hardcoded** (`a11d2e6`,
 [issue #63](https://github.com/anachoponte/Colour-Magnitude-SNe/issues/63)).
@@ -410,8 +410,8 @@ lensing optical depth. The table skipped that step and got the subtype
 
 These replace the `10/yr` vs `100,000/yr` and `45/yr` placeholders used in
 Findings 2-6 (which remain as measured on `results/dual_59297152`). The
-independent ESS-targeted run below reproduces them to `0.3-3%` (`lensed_sn2n`
-`272.9`, `lensed_sn2p` `18.2`, `lensed_sn1bc` `10.4`). That is a useful
+independent ESS-targeted run below reproduces them to `0.2-3%` (`lensed_sn2n`
+`271.6`, `lensed_sn2p` `18.1`, `lensed_sn1bc` `10.4`). That is a useful
 consistency check across two generations on the same cadence.
 
 The rate correction is **exactly analytic** for purity. `annual_shares` is linear,
@@ -465,41 +465,98 @@ Two things this table says about the method, not just the sampling:
   `lensed_Ia` is the only single-class target with purity above `0.1%` at this
   budget. `all_lensed` passes `0.1%` from `+14d` but stays below `lensed_Ia` at
   every epoch (see Finding 8). `lensed_Ia`
-  peaks at `+14d`, with `8.3` true candidates/yr among `413` false. The `+14d`
-  peak is a feature of the decision epoch: purity *falls* again by `+60d`.
+  peaks at `+14d` here, with `8.3` true candidates/yr among `413` false, but the
+  ESS-targeted rerun below does not reproduce that peak, so it should not be read
+  as a feature of the decision epoch.
   `lensed_sn2l` is a null result, not an omission: at `0.40/yr` against
   `805k/yr` of background it cannot produce a candidate list at any budget, and
   it is reported for completeness. `lensed_sn2n` is the substantive surprise and
   gets its own Finding (8).
 
-**The ESS-targeted run** (`scripts/run_ess_targeted_bluebear.sh`, in progress).
-A flat multiple buys `lensed_Ia` signal it already has (worst ESS `73`) while
-leaving three CC subtypes short. The follow-up therefore scales each class by
-`max(1, 13/worst_ESS)`. It targets `13` rather than `10` so the worst epoch
-clears the bar instead of landing on it.
+**The ESS-targeted run** (`scripts/run_ess_targeted_bluebear.sh`). A flat
+multiple buys `lensed_Ia` signal it already has (worst ESS `73`) while leaving
+three CC subtypes short. The follow-up therefore scaled each class by
+`max(1, 13/worst_ESS)`, targeting `13` rather than `10` so the worst epoch would
+clear the bar instead of landing on it. Boosting stayed at `pilot_frac=0.85`,
+because the linear-in-`N` scaling holds only at fixed proposal.
 
-| Class | 15x attempts | Worst `0.1%` ESS (15x) | Budget |
-| :--- | ---: | :---: | ---: |
-| `lensed_Ia` | `1.5M` | `73.0` | `1.5M` (`1x`) |
-| `lensed_sn1bc` | `1.5M` | `10.4` | `1.88M` |
-| `lensed_sn2n` | `1.5M` | `3.6` | `5.42M` |
-| `lensed_sn2p` | `1.5M` | `2.5` | `7.8M` |
-| `lensed_sn2l` | `1.5M` | `3.4` | `5.74M` |
-| each `unlensed_*` | `1.5M` | `10.6` (background, `sn1bc` target) | `1.84M` |
+The first submission (array `62886623`) mis-mapped the budgets:
+`run_dual_schema.py`'s `CLASSES` order interleaves unlensed/lensed per subtype
+after the first two entries, and the table assumed all-lensed-then-all-unlensed.
+Fixed in `5d3f600`; corrective job `63065791` regenerated `lensed_sn2n` and
+`lensed_sn2p` at their designed budgets. The other mis-mapped classes were kept,
+since each got *more* than planned. The dataset actually used,
+`results/esstarget_62886623`:
 
-Boosting stays at `pilot_frac=0.85`, because the linear-in-`N` scaling holds only
-at fixed proposal. **The first submission (array `62886623`) mis-mapped the
-budgets.** `run_dual_schema.py`'s `CLASSES` order interleaves unlensed/lensed
-per subtype after the first two entries, and the budget table assumed
-all-lensed-then-all-unlensed. Eight of ten budgets landed on the wrong class:
-`lensed_sn2n` and `lensed_sn2p`, the two binding classes, got `1.84M` each, while
-`lensed_sn1bc`, `lensed_sn2l` and `unlensed_sn2l` were over-provisioned. Fixed
-in `5d3f600`. Corrective job `63065791` regenerates `lensed_sn2n` (`5.42M`) and
-`lensed_sn2p` (`7.8M`). Job `63073971` regenerates `lensed_sn2l` at its
-designed `5.74M` with a 72h limit, as insurance for the mis-mapped `7.8M` task
-(`62886623_5`), which risks overrunning its 48h limit. **No number in this
-document yet depends on the ESS-targeted run.** Whether it gets every target
-above `13` at `0.1%` will be reported per target once it lands.
+| Class | 15x attempts | Worst `0.1%` signal ESS (15x) | Planned | Actually generated |
+| :--- | ---: | :---: | ---: | ---: |
+| `lensed_Ia` | `1.5M` | `73.0` | `1.5M` | `1.5M` (same sample as 15x) |
+| `lensed_sn1bc` | `1.5M` | `10.4` | `1.88M` | `5.74M` |
+| `lensed_sn2n` | `1.5M` | `3.6` | `5.42M` | `5.42M` |
+| `lensed_sn2p` | `1.5M` | `2.5` | `7.8M` | `7.8M` |
+| `lensed_sn2l` | `1.5M` | `3.4` | `5.74M` | `7.8M` |
+| `unlensed_sn2l` | `1.5M` | -- | `1.84M` | `5.42M` |
+| other `unlensed_*` | `1.5M` | `10.6` (background) | `1.84M` | `1.84-1.88M` |
+
+`lensed_Ia` was regenerated at `1.5M` and is the same sample as the 15x run
+(identical derived rate and identical file size). `rank_candidates.py` ran
+per target as jobs `63814523`-`63814527` and `63814174` (`all_lensed`), with the
+pattern-grouped scoring of `6fca21f` (verified byte-identical to the old
+scoring on `lensed_sn1bc`/15x, at a third of the runtime). Outputs are in
+`docs/figures/purity_investigation/esstarget/`.
+
+**Result: it worked for two targets, nearly worked for two, and failed for
+two.** Signal / background ESS at the `0.1%` budget (cumulative, `val` split;
+15x signal ESS in brackets; bold = below `13`, `*` = `THIN SAMPLE`):
+
+| Target | `+0d` | `+3d` | `+14d` | `+30d` | `+60d` | Verdict |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| `lensed_Ia` | `44.5`/`20.1` (`73.0`) | `123.1`/`55.4` (`76.6`) | `160.9`/`21.3` (`130.6`) | `221.4`/`47.2` (`124.1`) | `135.5`/`38.0` (`80.2`) | clear, as before |
+| `lensed_sn2p` | `26.5`/`28.9` (`13.0`) | `18.0`/`75.0` (`27.5`) | `17.2`/`83.9` (`2.6`) | `50.6`/`52.8` (`2.5`) | `53.3`/`63.0` (`26.4`) | **worked** |
+| `all_lensed` | **`11.1`**/`122.7` (`1.7`) | `92.8`/`17.4` (`55.9`) | `113.2`/`21.4` (`66.7`) | `140.3`/`61.1` (`21.0`) | `164.4`/`69.4` (`22.0`) | `+0d` short of `13`, no longer thin |
+| `lensed_sn1bc` | **`11.2`**/`19.6` (`20.5`) | `27.0`/`41.0` (`10.4`) | `39.6`/`29.8` (`14.3`) | `40.1`/`16.9` (`20.5`) | `32.2`/`41.1` (`21.1`) | `+0d` short of `13`, not thin |
+| `lensed_sn2n` | **`8.0`***/`49.0` (`3.6`) | **`8.9`***/`89.5` (`15.0`) | **`6.1`***/`66.2` (`13.5`) | `21.2`/`48.3` (`7.0`) | `26.0`/`46.6` (`13.7`) | **failed** at `+0d`-`+14d` |
+| `lensed_sn2l` | **`4.8`***/`17.0` (`4.8`) | **`2.9`***/`14.9` (`20.5`) | **`2.0`***/`13.5` (`12.7`) | `22.6`/`24.8` (`3.4`) | `41.1`/`19.8` (`6.0`) | **failed** at `+0d`-`+14d` |
+
+`22` of `30` points now reach a signal ESS of `13`, against `20` of `30` on the
+15x run. Thin points drop from `8` to `6`, all in `lensed_sn2n` and
+`lensed_sn2l` at the three early epochs. Background ESS is `>= 13.5` everywhere,
+so the background side of the budget worked fully.
+
+**Why the budgets undershot.** The design assumed signal ESS at the threshold
+grows linearly with attempts. At the `0.1%` tail it did not. `lensed_sn2l` got
+`5.2x` its 15x attempts and its raw true positives above the `+14d` threshold
+rose from `138` to `3,048`, yet ESS *fell* from `12.7` to `2.0`. ESS fell at
+five other points too (`lensed_sn2l` `+3d`, `lensed_sn2n` `+3d`/`+14d`,
+`lensed_sn1bc` `+0d`, `lensed_sn2p` `+3d`). Each
+rerun also refits the classifier and recalibrates the threshold on a new split,
+so the comparison is not purely one of sample size. The `lensed_Ia` row isolates
+that second effect: its signal data is *identical* in both runs, yet its `+0d`
+ESS moved from `73.0` to `44.5`. The working hypothesis, **not yet tested**, is
+that a few very heavily weighted events dominate the strictest tier, so its ESS
+is governed by where those events fall relative to a threshold that moves from
+run to run, not by `N`. The "lumpy ESS" note above is the same effect. More
+brute force is therefore not a reliable fix for `lensed_sn2n` and `lensed_sn2l`
+at the early epochs; a tail-weight diagnostic should come first.
+
+**Purity on the ESS-targeted run** (`0.1%` budget, cumulative; `*` = thin):
+
+| Target | `+0d` | `+3d` | `+14d` | `+30d` | `+60d` |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `lensed_Ia` | `1.00%` | `0.64%` | `0.92%` | `0.54%` | `0.32%` |
+| `lensed_sn2n` | `0.030%`* | `0.043%`* | `0.057%`* | `0.071%` | `0.068%` |
+| `lensed_sn2p` | `0.009%` | `0.022%` | `0.051%` | `0.038%` | `0.037%` |
+| `lensed_sn1bc` | `0.009%` | `0.022%` | `0.060%` | `0.028%` | `0.027%` |
+| `lensed_sn2l` | `0.000%`* | `0.001%`* | `0.001%`* | `0.000%` | `0.000%` |
+| `all_lensed` | `0.109%` | `0.126%` | `0.370%` | `0.432%` | `0.371%` |
+
+Cells move by up to `~2x` between the two runs (e.g. `lensed_Ia` `+0d`,
+`0.49% -> 1.00%`), which is the scatter ESS values of a few tens imply. The
+change that alters a conclusion is `lensed_Ia` at `+14d`: `1.98%` on the 15x run, `0.92%` here, on
+the same signal sample. The 15x `+14d` peak is not robust, and `lensed_Ia`'s
+`0.1%` purity is better described as `~0.3-1%` across epochs, with no clear
+best epoch. The qualitative conclusions of this Finding and of Finding 8 are
+unchanged.
 
 **Out of scope: `0.01%`.** Reaching it would need background `x4.3` and
 `lensed_sn2l` `x6.7` (`10M` attempts alone, for a class with `~4` events per
@@ -570,6 +627,13 @@ depending on epoch (`0.020-0.076%` vs `0.36-1.98%`). Because `lensed_sn2n` is th
 more common class, the gap in *base* purity runs the other way (`0.034%` vs
 `0.019%`), so the whole difference comes from separation.
 
+**The ESS-targeted rerun (Finding 7) reproduces this.** `lensed_sn2n`'s
+enrichment there is `1.19-3.01x` at `10%`, `0.79-2.01x` at `1%` and
+`0.90-2.10x` at `0.1%` (the first three epochs thin), against `17-54x` for
+`lensed_Ia` at `0.1%`. TPR at `10%` is `12-30%` against `37-58%`. The maximum
+moves from `2.3x` to `3.0x` (`10%`, `+60d`), still an order of magnitude short
+of `lensed_Ia`.
+
 **Absolute yield tells the same story with a twist.** At the loose `10%` budget,
 volume partly compensates: `lensed_sn2n` contributes `32-61` true candidates/yr,
 comparable to `lensed_Ia`'s `54-83`. At `0.1%` it contributes `0.15-0.73/yr`
@@ -594,7 +658,9 @@ follow-up list.
   the mixed population does not just dilute the top of the list with IIn; it
   costs Ia candidates the single-class classifier would have found. Only at the
   loose `10%` budget does `all_lensed` return more true events (`81-125/yr` vs
-  `54-83/yr`), and there purity is `0.10-0.16%`. This puts Finding 6's
+  `54-83/yr`), and there purity is `0.10-0.16%`. The ESS-targeted rerun
+  (`all_lensed` job `63814174`) holds the same ordering at every epoch:
+  `0.61-3.95` vs `3.71-8.95` true/yr at `0.1%`. This puts Finding 6's
   dilution observation on corrected rates, and it argues for **separate
   per-class classifiers rather than one aggregate trigger**.
 - A colour-only trigger aimed at "lensed supernovae" in general would miss most
@@ -628,6 +694,7 @@ that never see it (Finding 7).
   - **Finding 5, out-of-sample validation** (`validate_zcut_outofsample.py`, all 6 targets, same suffixes): clean-`z` vs. photo-z-noise-stressed `z`-cut gain and before/after purity, both out-of-sample, by decision epoch (`zcut_outofsample_validation*.png`), and the full per-epoch/per-budget tables including both the clean and noisy results (`zcut_outofsample_validation*.json`).
   - **Finding 6** (`rank_candidates.py`, all 6 targets -- suffixes `{,_alllensed,_snibc,_sn2l,_sn2n,_sn2p}`): the review-budget lift curve, cumulative annual candidates reviewed vs. cumulative annual true positives recovered, log-log (`rank_lift*.png`); the rate-weighted score distribution of true vs. false positives with each budget's threshold marked (`rank_distribution*.png`); and the full per-epoch tables -- thresholds, exclusive tier stats, cumulative operating points, per-budget `resolvable` flags, `calib_n_bg`, `finest_resolvable_fpr`, and a 202-point sampled lift curve (`rank_candidates*.json`).
     - **`brute15/`** (Findings 7-8): the same `rank_candidates.py` outputs (`rank_lift*.png`, `rank_distribution*.png`, `rank_candidates*.json`) on `results/brute15_62368493` with derived annual rates, jobs `62886633`-`62886638`. All six targets (unsuffixed = `lensed_ia`); `all_lensed` (`_alllensed`) is job `62886633`. Its per-event CSVs (`~117 MB`) stay on BlueBEAR.
+    - **`esstarget/`** (Finding 7's ESS-targeted check): the same outputs on `results/esstarget_62886623`, jobs `63814523`-`63814527` and `63814174` (`all_lensed`), same suffixes. Per-event CSVs stay on BlueBEAR.
     - The per-event ranked lists themselves (`ranked_candidates*.csv`, 6 files, 9.4 MB) are **deliberately not committed**, matching this directory's existing convention of tracking figures and JSON tables only. They regenerate from `scripts/run_rank_candidates_bluebear.sh` in ~37 minutes. Each carries both raw simulated counts and annual-rate columns, with the cumulative annual columns explicitly suffixed `_display_only`.
 
 - **`docs/figures/weight_encodings/`:**
