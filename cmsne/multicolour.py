@@ -205,9 +205,15 @@ class MultiColourGenerator:
 
     def _set_cached_peakabsmag(self, model, lensed_abs):
         """``model.set_source_peakabsmag(lensed_abs, 'lsstr', 'ab')`` without re-running
-        sncosmo's peak search each event. The rest-frame peak magnitude of a
+        sncosmo's peak search each event, for sources whose only parameter is
+        ``amplitude`` (fixed shape; others fall back to sncosmo). The rest-frame peak magnitude of a
         non-Ia template at unit amplitude is a constant, so cache it per source and
         apply sncosmo's own amplitude rescaling (``Source.set_peakmag``)."""
+        if list(model.source.param_names) != ['amplitude']:
+            # Shape depends on other parameters (salt2/salt3 x1, c, ...): the
+            # unit-amplitude peak is not a constant, so use sncosmo's own call.
+            model.set_source_peakabsmag(lensed_abs, 'lsstr', 'ab')
+            return
         z = model.parameters[0]
         if z <= 0.:
             raise ValueError('absolute magnitude undefined when z<=0.')
@@ -242,7 +248,7 @@ class MultiColourGenerator:
         try:
             # Normalise in lsstr; if the model doesn't cover lsstr at this z the
             # event is not usable for a colour trigger anyway.
-            if _lc._VECTORISED and not self.is_ia:
+            if _lc._VECTORISED:
                 self._set_cached_peakabsmag(model, lensed_abs)
             else:
                 model.set_source_peakabsmag(lensed_abs, 'lsstr', 'ab')

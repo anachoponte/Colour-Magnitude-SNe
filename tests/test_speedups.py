@@ -54,6 +54,22 @@ try:
 except Exception as e:
     check('cached_peakabsmag_matches_sncosmo (5 z,M pairs, rtol 1e-10)', False, repr(e)[:300])
 
+# Multi-parameter sources must NOT take the cached path.
+try:
+    ok = True; detail = []
+    for name in ('salt2', 'salt3'):
+        g = MultiColourGenerator(name)
+        ref = sncosmo.Model(source=name); ref.set(z=0.3, x1=1.5, c=0.2)
+        ref.set_source_peakabsmag(-19.0, 'lsstr', 'ab')
+        new = sncosmo.Model(source=name); new.set(z=0.3, x1=1.5, c=0.2)
+        g._set_cached_peakabsmag(new, -19.0)
+        r = abs(new.parameters[2] / ref.parameters[2] - 1)
+        ok = ok and r < 1e-12 and name not in MultiColourGenerator._PEAK0_CACHE
+        detail.append(f'{name}: rel diff {r:.1e}')
+    check('multi_parameter_source_not_cached (salt2/salt3 with x1,c != 0)', ok, '; '.join(detail))
+except Exception as e:
+    check('multi_parameter_source_not_cached (salt2/salt3 with x1,c != 0)', False, repr(e)[:300])
+
 print(f'\n===== {len(PASS)} passed, {len(FAIL)} failed =====')
 if FAIL:
     print('FAILED: ' + ', '.join(FAIL)); sys.exit(1)
