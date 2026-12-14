@@ -99,7 +99,56 @@ def fitted_peak_magnitude(lightcurve, band=None):
     return min(m_peak, float(np.min(m)))        # peak is at least as bright as any sample
 
 
-def get_app_magnitude(model, day, band, lim_mag):
+# When True (default) ``get_observations`` computes every visit's band flux in one
+# vectorised sncosmo call and ``MultiColourGenerator`` caches the rest-frame peak
+# normalisation of non-Ia sources. False restores the original per-visit
+# code path; kept so tests can prove the two are equivalent.
+_VECTORISED = True
+
+# Sentinel flux meaning "sncosmo raised ValueError for this visit".
+_FLUX_ERROR = object()
+
+
+def _band_info(lsst_band, cache):
+    """(zeropoint, minwave, maxwave) for an LSST band, memoised in ``cache``."""
+    info = cache.get(lsst_band)
+    if info is None:
+        bp = sncosmo.get_bandpass(lsst_band)
+        zp = LSSTproperties.get_properties(lsst_band)['magnitude_zero_point']
+        info = cache[lsst_band] = (zp, bp.minwave(), bp.maxwave())
+    return info
+
+
+def _vectorised_fluxes(model, days, bands, covered, band_cache):
+    """Point-source band flux (AB zeropoint of each band) for every covered visit.
+
+    Returns a list aligned with ``days``: a float for covered visits, ``None`` for
+    uncovered ones, and ``_FLUX_ERROR`` where sncosmo raises ``ValueError``. One
+    ``model.bandflux`` call is made for the whole light curve; if it raises, each
+    visit is retried on its own so only the offending visits become errors, exactly
+    as in the per-visit path.
+    """
+    out = [None] * len(days)
+    idx = [i for i in range(len(days)) if covered[i]]
+    if not idx:
+        return out
+    lb = ['lsst' + bands[i] for i in idx]
+    t = np.array([days[i] for i in idx], dtype=float)
+    zp = np.array([band_cache[b][0] for b in lb], dtype=float)
+    try:
+        fl = np.atleast_1d(model.bandflux(lb, t, zp=zp, zpsys='ab'))
+        for i, f in zip(idx, fl):
+            out[i] = float(f)
+    except ValueError:
+        for i, b, tt, z in zip(idx, lb, t, zp):
+            try:
+                out[i] = float(model.bandflux(b, time=tt, zp=z, zpsys='ab'))
+            except ValueError:
+                out[i] = _FLUX_ERROR
+    return out
+
+
+def get_app_magnitude(model, day, band, lim_mag, flux_ps=None):
     """
     Calculate the apparent magnitude + error for each supernova image at a certain time stamp.
 
@@ -107,6 +156,8 @@ def get_app_magnitude(model, day, band, lim_mag):
     :param day: time stamp of observation
     :param band: bandpass, choose between 'u', 'g', 'r', 'i', 'z', 'y' for LSST.
     :param lim_mag: limiting magnitude of the specific observation in the specific band (takes into account weather)
+    :param flux_ps: optional precomputed point-source flux (or ``_FLUX_ERROR``) so the
+        caller can batch the sncosmo call; ``None`` computes it here.
     :return: app_mag_model: array containing the apparent magnitude from the model
              app_mag_obs: array containing the observed (perturbed) apparent magnitude
              app_mag_error: array containing the apparent magnitude error
@@ -117,10 +168,13 @@ def get_app_magnitude(model, day, band, lim_mag):
     zeropoint = properties['magnitude_zero_point']
 
     # Calculate point source flux
-    try:
-        flux_ps = model.bandflux(lsst_band, time=day, zp=zeropoint, zpsys='ab')
-    except ValueError:
-        # Bandpass is completely outside the model's spectral range.
+    if flux_ps is None:
+        try:
+            flux_ps = model.bandflux(lsst_band, time=day, zp=zeropoint, zpsys='ab')
+        except ValueError:
+            # Bandpass is completely outside the model's spectral range.
+            return np.nan, np.nan, np.nan, np.nan
+    elif flux_ps is _FLUX_ERROR:
         return np.nan, np.nan, np.nan, np.nan
 
     # Handle non-positive fluxes gracefully
@@ -286,6 +340,20 @@ def get_observations(transient, gen, model, time_delay_=0.0, obs_upper_limit=100
     app_mag_i_model = []
     obs_snr = []
 
+    # Vectorised path: coverage check and band flux for all visits up front. No RNG
+    # is consumed here; the noise draws below stay in the original visit order.
+    n_vis = min(len(observations.opsim_filters), obs_upper_limit)
+    band_cache = {}
+    fluxes = None
+    if _VECTORISED:
+        mn, mx = model.minwave(), model.maxwave()
+        covered = []
+        for k in range(n_vis):
+            _, bmin, bmax = _band_info('lsst' + observations.opsim_filters[k], band_cache)
+            covered.append(not (mn > bmin or mx < bmax))
+        fluxes = _vectorised_fluxes(model, observations.opsim_times[:n_vis],
+                                    observations.opsim_filters[:n_vis], covered, band_cache)
+
     for observation in range(obs_upper_limit):
 
         if observation >= len(observations.opsim_filters):
@@ -298,19 +366,25 @@ def get_observations(transient, gen, model, time_delay_=0.0, obs_upper_limit=100
 
         lsst_band = 'lsst' + band
 
-        if model.minwave() > sncosmo.get_bandpass(lsst_band).minwave() or model.maxwave() < sncosmo.get_bandpass(lsst_band).maxwave():
+        if fluxes is not None:
+            not_covered = fluxes[observation] is None
+        else:
+            not_covered = (model.minwave() > sncosmo.get_bandpass(lsst_band).minwave()
+                           or model.maxwave() < sncosmo.get_bandpass(lsst_band).maxwave())
+        if not_covered:
             if Verbose:
                 print(f"outside of {band}-band bandpasses")
             app_mag_model = app_mag_obs = app_mag_error = snr = np.nan
             app_mag_model_i = np.nan
         else:
             # Calculate apparent magnitudes
-            app_mag_model, app_mag_obs, app_mag_error, snr = get_app_magnitude(model, day, band, lim_mag)
+            f_ps = fluxes[observation] if fluxes is not None else None
+            app_mag_model, app_mag_obs, app_mag_error, snr = get_app_magnitude(model, day, band, lim_mag, flux_ps=f_ps)
 
             if band == 'i':
                 # Calculate apparent magnitudes for i-band with standard properties
                 i_properties = LSSTproperties.get_properties('lssti')
-                app_mag_model_i, _, _, _ = get_app_magnitude(model, day, band, i_properties['limiting_magnitude'])
+                app_mag_model_i, _, _, _ = get_app_magnitude(model, day, band, i_properties['limiting_magnitude'], flux_ps=f_ps)
             else:
                 app_mag_model_i = np.nan
 

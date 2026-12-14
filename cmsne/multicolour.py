@@ -15,6 +15,8 @@ treatment.
 import numpy as np
 import sncosmo
 from scipy.stats import skewnorm
+from astropy.cosmology import WMAP9 as _WMAP9
+from . import lightcurve as _lc
 
 from .config import survey_dates
 from .opsim import initialise_opsim_summary, create_sky_pointings
@@ -199,6 +201,24 @@ class MultiColourGenerator:
         self.min_detections = min_detections
         self.is_ia = (source == 'salt3')
 
+    _PEAK0_CACHE = {}
+
+    def _set_cached_peakabsmag(self, model, lensed_abs):
+        """``model.set_source_peakabsmag(lensed_abs, 'lsstr', 'ab')`` without re-running
+        sncosmo's peak search each event. The rest-frame peak magnitude of a
+        non-Ia template at unit amplitude is a constant, so cache it per source and
+        apply sncosmo's own amplitude rescaling (``Source.set_peakmag``)."""
+        z = model.parameters[0]
+        if z <= 0.:
+            raise ValueError('absolute magnitude undefined when z<=0.')
+        peak0 = self._PEAK0_CACHE.get(self.source)
+        if peak0 is None:
+            src = sncosmo.get_source(self.source)
+            peak0 = self._PEAK0_CACHE[self.source] = (
+                src.peakmag('lsstr', 'ab'), float(src.parameters[0]))
+        m = lensed_abs + _WMAP9.distmod(z).value
+        model.set(amplitude=peak0[1] * 10. ** (0.4 * (peak0[0] - m)))
+
     def generate_one(self, z, abs_mag, magnification, times, ra, dec,
                      mjd_high=None, evolution_days=15.0, window=5.0,
                      min_detections=None, verbose=False):
@@ -222,7 +242,10 @@ class MultiColourGenerator:
         try:
             # Normalise in lsstr; if the model doesn't cover lsstr at this z the
             # event is not usable for a colour trigger anyway.
-            model.set_source_peakabsmag(lensed_abs, 'lsstr', 'ab')
+            if _lc._VECTORISED and not self.is_ia:
+                self._set_cached_peakabsmag(model, lensed_abs)
+            else:
+                model.set_source_peakabsmag(lensed_abs, 'lsstr', 'ab')
         except Exception:
             return None
 
