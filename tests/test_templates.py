@@ -70,7 +70,8 @@ def t_mapping():
         ok = ok and not (p & l) and (p | l) == set(st['SN II']) - {f'v19-1987a{suf}'}
         ok = ok and l == {f'v19-{s}{suf}' for s in V19_SN2L}
         ok = ok and p == {f'v19-{s}{suf}' for s in V19_SN2P}
-        ok = ok and sorted(lib.sources('sn2n')) == sorted(st['SN IIn'])
+        ok = ok and sorted(TemplateLibrary(name, iin_model='v19').sources('sn2n')) == sorted(st['SN IIn'])
+        ok = ok and lib.sources('sn2n') == ['nugent-sn2n']          # Task 6: default iin_model='bb'
         ok = ok and lib.sources('Ia') == ['salt3'] and lib.sources('salt3') == ['salt3']
         det.append(f'{name}: sn1bc {len(se)}, sn2p {len(p)}, sn2l {len(l)}, sn2n {len(st["SN IIn"])}')
     nug = TemplateLibrary('nugent')

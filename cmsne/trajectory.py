@@ -208,9 +208,9 @@ class TrajectoryGenerator(MultiColourGenerator):
     """
 
     def __init__(self, source='salt3', grid=TRAJECTORY_GRID, min_detections=5, igm=False,
-                 host_dust=None, template_set='nugent'):
+                 host_dust=None, template_set='nugent', iin_model='bb'):
         super().__init__(source, min_detections=min_detections, igm=igm,
-                         host_dust=host_dust, template_set=template_set)
+                         host_dust=host_dust, template_set=template_set, iin_model=iin_model)
         self.grid = grid
 
     def _event_features(self, lc, evolution_days, window, min_detections=5):
@@ -252,9 +252,9 @@ class DualSchemaGenerator(MultiColourGenerator):
     """
 
     def __init__(self, source='salt3', grid=TRAJECTORY_GRID, min_detections=5, igm=False,
-                 host_dust=None, template_set='nugent'):
+                 host_dust=None, template_set='nugent', iin_model='bb'):
         super().__init__(source, min_detections=min_detections, igm=igm,
-                         host_dust=host_dust, template_set=template_set)
+                         host_dust=host_dust, template_set=template_set, iin_model=iin_model)
         self.grid = grid
 
     def _event_features(self, lc, evolution_days, window, min_detections=5):

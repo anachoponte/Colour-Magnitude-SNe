@@ -29,7 +29,12 @@ distinct classes. The stricter cut keeps sn2p's light-curve-shape distribution
 representative of the bulk of SNe II, and sn2p carries 55% of the CC rate
 (:data:`cmsne.lsst.CC_FRACTIONS`). Faran's 0.5 mag is kept as
 :data:`FARAN14_DV50_CUT` for reference only.
-* ``sn2n``  -> SN IIn (the V19 comparison variant).
+* ``sn2n``  -> selected by ``iin_model`` (Task 6): ``'bb'`` (default) = ``nugent-sn2n``,
+  exactly a blackbody in the UV; ``'bb_supp'`` = that blackbody with the Ponte Perez+2025
+  UV suppression (:mod:`cmsne.uv_suppression`, fiducial law); ``'v19'`` = the six V19 SN
+  IIn templates (the comparison variant). The two blackbody variants bracket the paper.
+  Under ``'nugent'`` ``iin_model`` must be the default ``'bb'`` (anything else is rejected,
+  not silently ignored).
 * ``Ia``    -> ``salt3`` in every set.
 
 Luminosity functions are unchanged (DECIDE-3): each class keeps its (M, sigma) from
@@ -122,10 +127,22 @@ TEMPLATE_SETS = {
 }
 
 
+#: Selectable SN IIn models for the V19 template sets (see the module docstring).
+IIN_MODELS = {
+    'bb':      'nugent-sn2n, exactly a blackbody in the UV (default)',
+    'bb_supp': 'nugent-sn2n with the Ponte Perez+2025 Eq. 10 UV suppression (fiducial law)',
+    'v19':     'the six Vincenzi+2019 SN IIn templates',
+}
+
+
 def load_source(name):
-    """``sncosmo.get_source(name)``, raising :class:`RuntimeError` naming the source and
+    """``sncosmo.get_source(name)`` (or, for a ``'<base>-uvsupp-<law>'`` name, the
+    :class:`cmsne.uv_suppression.UVSuppressedSource`), raising :class:`RuntimeError` naming the source and
     ``SNCOSMO_DATA_DIR`` if it is neither cached nor downloadable. Never falls back."""
     try:
+        if '-uvsupp-' in name:
+            from .uv_suppression import get_uvsupp_source
+            return get_uvsupp_source(name)
         return sncosmo.get_source(name)
     except Exception as e:
         raise RuntimeError(
@@ -173,12 +190,20 @@ class TemplateLibrary:
     """The per-class template pool and draw probabilities of one template set.
 
     :param name: a key of :data:`TEMPLATE_SETS` (``'nugent'``, ``'v19'``, ``'v19_raw'``).
+    :param iin_model: a key of :data:`IIN_MODELS`: what ``sn2n`` draws under a V19 set.
+        Default ``'bb'`` (``nugent-sn2n``). Must be ``'bb'`` for the ``'nugent'`` set.
     """
 
-    def __init__(self, name='nugent'):
+    def __init__(self, name='nugent', iin_model='bb'):
         if name not in TEMPLATE_SETS:
             raise ValueError('unknown template set %r; known: %s' % (name, sorted(TEMPLATE_SETS)))
+        if iin_model not in IIN_MODELS:
+            raise ValueError('unknown iin_model %r; known: %s' % (iin_model, sorted(IIN_MODELS)))
+        if TEMPLATE_SETS[name]['corr'] is None and iin_model != 'bb':
+            raise ValueError("iin_model=%r needs a V19 template set; template set %r keeps "
+                             "nugent-sn2n" % (iin_model, name))
         self.name = name
+        self.iin_model = iin_model
         corr = TEMPLATE_SETS[name]['corr']
         self.subtypes = {} if corr is None else _v19_registry(corr)
         self._pool = {}
@@ -200,6 +225,11 @@ class TemplateLibrary:
                     probs += [f / len(srcs)] * len(srcs)
                 p = np.asarray(probs, dtype=float)
                 self._pool[cls] = (names, p / p.sum())
+            if iin_model == 'bb':
+                del self._pool['sn2n']
+            elif iin_model == 'bb_supp':
+                from .uv_suppression import FIDUCIAL_LAW
+                self._pool['sn2n'] = (['nugent-sn2n-uvsupp-%s' % FIDUCIAL_LAW], np.ones(1))
 
     def subtype_counts(self):
         """{V19 subtype: number of templates} (empty for ``'nugent'``)."""
@@ -232,4 +262,6 @@ class TemplateLibrary:
         if key not in self._pool:
             return self.sources(cls)[0]
         names, p = self._pool[key]
+        if len(names) == 1:                      # fixed template: no RNG draw
+            return names[0]
         return names[int(np.random.choice(len(names), p=p))]

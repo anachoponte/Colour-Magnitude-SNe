@@ -208,10 +208,14 @@ class MultiColourGenerator:
         :class:`cmsne.templates.TemplateLibrary` inside :meth:`generate_one` (after the
         existing latents, before ``host_ebv``) and record it as ``template``. ``source``
         stays the class key (the Nugent name) used by the rate weight.
+    :param iin_model: ``'bb'`` (default), ``'bb_supp'`` or ``'v19'``: the SN IIn template
+        under a V19 ``template_set`` (:data:`cmsne.templates.IIN_MODELS`); must be
+        ``'bb'`` with ``template_set='nugent'``. ``'bb_supp'`` is a fixed template
+        (:class:`cmsne.uv_suppression.UVSuppressedSource`), drawn without consuming RNG.
     """
 
     def __init__(self, source='salt3', min_detections=5, igm=False, host_dust=None,
-                 template_set='nugent'):
+                 template_set='nugent', iin_model='bb'):
         self.source = source
         self.min_detections = min_detections
         self.igm = igm
@@ -224,7 +228,8 @@ class MultiColourGenerator:
         self.is_ia = (source == 'salt3')
         from .templates import TemplateLibrary, load_source
         self.template_set = template_set
-        lib = TemplateLibrary(template_set)
+        self.iin_model = iin_model
+        lib = TemplateLibrary(template_set, iin_model=iin_model)
         self.library = lib if (lib.is_multi(source) and not self.is_ia) else None
         # Loaded once (fail fast: no silent fallback) and reused by generate_one.
         # sncosmo.Model(source=<instance>) takes a shallow copy with its own parameter
@@ -256,7 +261,11 @@ class MultiColourGenerator:
         key = (name, getattr(model.source, 'version', None))
         peak0 = self._PEAK0_CACHE.get(key)
         if peak0 is None:
-            src = sncosmo.get_source(name, version=key[1])
+            if '-uvsupp-' in name:               # built, not in sncosmo's registry
+                from .templates import load_source
+                src = load_source(name)
+            else:
+                src = sncosmo.get_source(name, version=key[1])
             peak0 = self._PEAK0_CACHE[key] = (
                 src.peakmag('lsstr', 'ab'), float(src.parameters[0]))
         m = lensed_abs + _WMAP9.distmod(z).value

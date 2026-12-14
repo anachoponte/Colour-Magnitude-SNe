@@ -53,7 +53,8 @@ def _git_commit():
         return 'unknown'
 
 
-def class_z_range(source, z_range_mode='rband', z_cap=None, template_set='nugent'):
+def class_z_range(source, z_range_mode='rband', z_cap=None, template_set='nugent',
+                  iin_model='bb'):
     """Redshift sampling range for one class.
 
     With a multi-template ``template_set`` the range is the union over the class's
@@ -66,7 +67,7 @@ def class_z_range(source, z_range_mode='rband', z_cap=None, template_set='nugent
     is also capped at that grid's maximum redshift.
     """
     from cmsne.templates import TemplateLibrary, load_source
-    lib = TemplateLibrary(template_set)
+    lib = TemplateLibrary(template_set, iin_model=iin_model)
     multi = lib.is_multi(source) and source != 'salt3'
     if z_range_mode == 'rband':
         if not multi:
@@ -87,13 +88,15 @@ def class_z_range(source, z_range_mode='rband', z_cap=None, template_set='nugent
 
 def run_class(cls, n, seed, min_detections=5, pilot_frac=0.85,
               z_range_mode='rband', z_cap=None, igm=False, host_dust=None,
-              template_set='nugent'):
+              template_set='nugent', iin_model='bb'):
     np.random.seed(seed)
-    z_range = class_z_range(cls['source'], z_range_mode, z_cap, template_set=template_set)
+    z_range = class_z_range(cls['source'], z_range_mode, z_cap, template_set=template_set,
+                            iin_model=iin_model)
     # cls['source'] stays the Nugent name: it keys CC_FRACTIONS and the rate weight.
     # With a V19 template_set each event's own template is recorded as 'template'.
     gen = DualSchemaGenerator(cls['source'], min_detections=min_detections, igm=igm,
-                             host_dust=host_dust, template_set=template_set)
+                             host_dust=host_dust, template_set=template_set,
+                             iin_model=iin_model)
     pop, boost_info = generate_with_boosting(
         gen, n, cls['kind'], z_range, cls['am'], cls['sd'],
         rate_weight_fn=lambda z, mu: rate_weight(
@@ -127,6 +130,11 @@ def main():
                     help="per-event SED templates for core-collapse classes: 'nugent' = one "
                          "Nugent template per class (default); 'v19' = Vincenzi+2019 -corr; "
                          "'v19_raw' = Vincenzi+2019 non-corrected (cmsne.templates)")
+    ap.add_argument('--iin-model', choices=['v19', 'bb', 'bb_supp'], default='bb',
+                    help="SN IIn template under --template-set v19/v19_raw: 'bb' = nugent-sn2n, "
+                         "a pure blackbody (default); 'bb_supp' = blackbody with the Ponte Perez+2025 "
+                         "Eq. 10 UV suppression (cmsne.uv_suppression); 'v19' = V19 IIn templates. "
+                         "Must be 'bb' with --template-set nugent (rejected otherwise)")
     ap.add_argument('--no-boost', action='store_true', help='disable sparse-corner boosting (pilot_frac=1.0)')
     args = ap.parse_args()
 
@@ -141,7 +149,7 @@ def main():
                    'opsim_db': os.environ.get('CMSNE_OPSIM_DB', '(config default)'),
                    'n_per_class': args.n, 'min_detections': args.min_detections,
                    'z_range_mode': args.z_range_mode, 'z_cap': args.z_cap, 'igm': args.igm,
-                   'host_dust': args.host_dust, 'template_set': args.template_set,
+                   'host_dust': args.host_dust, 'template_set': args.template_set, 'iin_model': args.iin_model,
                    'classes': [c['name'] for c in CLASSES]},
                   open(os.path.join(out, 'manifest.json'), 'w'), indent=2)
     print(f'output dir : {out}\ncommit     : {_git_commit()}\nmin det    : {args.min_detections}\n', flush=True)
@@ -157,7 +165,8 @@ def main():
                                             pilot_frac=1.0 if args.no_boost else 0.85,
                                             z_range_mode=args.z_range_mode, z_cap=args.z_cap,
                                             igm=args.igm, host_dust=args.host_dust,
-                                            template_set=args.template_set)
+                                            template_set=args.template_set,
+                                            iin_model=args.iin_model)
         except Exception as e:
             print(f'  FAILED {cls["name"]}: {e!r}', flush=True)
             continue
