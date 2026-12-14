@@ -1,0 +1,38 @@
+{
+  "class": "lensed_sn2p",
+  "source": "nugent-sn2p",
+  "z_cap": 4.369999999999999,
+  "z_cap_source": "pickle_z_range",
+  "n": 943909,
+  "ess": 3841.1983926381145,
+  "z_max_observed": 2.2338888668350583,
+  "z_quantiles": {
+    "0.5": 0.7515155615713737,
+    "0.9": 1.1166824161051732,
+    "0.99": 1.454302575454094
+  },
+  "share_top10pct": {
+    "threshold_z": 3.9329999999999994,
+    "z_frac_of_cap": 0.9,
+    "share": 0.0,
+    "ci68": [
+      0.0,
+      0.0
+    ],
+    "n": 0,
+    "ess": 0.0
+  },
+  "share_top25pct": {
+    "threshold_z": 3.2774999999999994,
+    "z_frac_of_cap": 0.75,
+    "share": 0.0,
+    "ci68": [
+      0.0,
+      0.0
+    ],
+    "n": 0,
+    "ess": 0.0
+  },
+  "opsim_db": "/rds/projects/s/smithgp-lensed-transients/andres/opsim_data/baseline_v5.3.5_10yrs.db",
+  "data_dir": "results/esstarget_62886623"
+}

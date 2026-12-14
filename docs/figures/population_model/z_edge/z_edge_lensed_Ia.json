@@ -1,0 +1,38 @@
+{
+  "class": "lensed_Ia",
+  "source": "salt3",
+  "z_cap": 1.6849999999999996,
+  "z_cap_source": "pickle_z_range",
+  "n": 488037,
+  "ess": 13817.139212796203,
+  "z_max_observed": 1.6849987660650163,
+  "z_quantiles": {
+    "0.5": 0.9678428476241449,
+    "0.9": 1.3082464235751434,
+    "0.99": 1.5869627778714297
+  },
+  "share_top10pct": {
+    "threshold_z": 1.5164999999999997,
+    "z_frac_of_cap": 0.9,
+    "share": 0.02269610581418721,
+    "ci68": [
+      0.022129201213945165,
+      0.023228982353640033
+    ],
+    "n": 19830,
+    "ess": 1975.4362969473632
+  },
+  "share_top25pct": {
+    "threshold_z": 1.2637499999999997,
+    "z_frac_of_cap": 0.75,
+    "share": 0.12987053100606463,
+    "ci68": [
+      0.12751939225150064,
+      0.13211297857799384
+    ],
+    "n": 69223,
+    "ess": 3271.2968095708434
+  },
+  "opsim_db": "/rds/projects/s/smithgp-lensed-transients/andres/opsim_data/baseline_v5.3.5_10yrs.db",
+  "data_dir": "results/esstarget_62886623"
+}
