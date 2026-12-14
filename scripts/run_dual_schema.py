@@ -56,17 +56,18 @@ def _git_commit():
 # Named configurations. Each preset fixes every overridable physics flag; an explicit flag
 # on the command line wins over the preset, and with no preset the DEFAULTS apply.
 # z_cap is None everywhere (set per run with --z-cap). SN Ia stays salt3 / no host dust.
+# mu_tilt is 0 (uniform pilot magnification) everywhere; production sets --mu-tilt 1.
 _R14 = 'r14_vincenzi21'
 PRESETS = {
-    'legacy':        dict(template_set='nugent',  z_range_mode='rband',      igm=False, host_dust=None, iin_model='bb'),
-    'nugent_ext':    dict(template_set='nugent',  z_range_mode='detectable', igm=True,  host_dust=_R14, iin_model='bb'),
-    'v19_base':      dict(template_set='v19',     z_range_mode='detectable', igm=True,  host_dust=_R14, iin_model='bb'),
-    'v19_base_supp': dict(template_set='v19',     z_range_mode='detectable', igm=True,  host_dust=_R14, iin_model='bb_supp'),
-    'v19_iin':       dict(template_set='v19',     z_range_mode='detectable', igm=True,  host_dust=_R14, iin_model='v19'),
-    'v19_raw':       dict(template_set='v19_raw', z_range_mode='detectable', igm=True,  host_dust=None, iin_model='bb'),
+    'legacy':        dict(template_set='nugent',  z_range_mode='rband',      igm=False, host_dust=None, iin_model='bb', mu_tilt=0.0),
+    'nugent_ext':    dict(template_set='nugent',  z_range_mode='detectable', igm=True,  host_dust=_R14, iin_model='bb', mu_tilt=0.0),
+    'v19_base':      dict(template_set='v19',     z_range_mode='detectable', igm=True,  host_dust=_R14, iin_model='bb', mu_tilt=0.0),
+    'v19_base_supp': dict(template_set='v19',     z_range_mode='detectable', igm=True,  host_dust=_R14, iin_model='bb_supp', mu_tilt=0.0),
+    'v19_iin':       dict(template_set='v19',     z_range_mode='detectable', igm=True,  host_dust=_R14, iin_model='v19', mu_tilt=0.0),
+    'v19_raw':       dict(template_set='v19_raw', z_range_mode='detectable', igm=True,  host_dust=None, iin_model='bb', mu_tilt=0.0),
 }
 DEFAULTS = dict(template_set='nugent', z_range_mode='rband', z_cap=None, igm=False,
-                host_dust=None, iin_model='bb')
+                host_dust=None, iin_model='bb', mu_tilt=0.0)
 
 
 def resolve_config(args):
@@ -134,7 +135,7 @@ def class_z_range(source, z_range_mode='rband', z_cap=None, template_set='nugent
 
 def run_class(cls, n, seed, min_detections=5, pilot_frac=0.85,
               z_range_mode='rband', z_cap=None, igm=False, host_dust=None,
-              template_set='nugent', iin_model='bb'):
+              template_set='nugent', iin_model='bb', mu_tilt=0.0):
     np.random.seed(seed)
     z_range = class_z_range(cls['source'], z_range_mode, z_cap, template_set=template_set,
                             iin_model=iin_model)
@@ -150,7 +151,7 @@ def run_class(cls, n, seed, min_detections=5, pilot_frac=0.85,
             z_range=z_range, magnification_range=(2.0, 50.0),
             n_attempted=n
         ),
-        pilot_frac=pilot_frac)
+        pilot_frac=pilot_frac, mu_tilt_alpha=mu_tilt)
     for e in pop:
         e['class'] = cls['name']
     return pop, z_range, boost_info
@@ -185,6 +186,11 @@ def build_parser():
                          "a pure blackbody (default 'bb'); 'bb_supp' = blackbody with the Ponte Perez+2025 "
                          "Eq. 10 UV suppression (cmsne.uv_suppression); 'v19' = V19 IIn templates. "
                          "Must be 'bb' with --template-set nugent (rejected otherwise)")
+    ap.add_argument('--mu-tilt', type=float, default=None, metavar='ALPHA',
+                    help='draw the pilot magnification of lensed classes from p ~ mu^-ALPHA on '
+                         '[2, 50] instead of uniformly, with exact importance-weight correction '
+                         '(cmsne.importance_sampling.generate_with_boosting). Default 0 = uniform; '
+                         'production uses 1')
     ap.add_argument('--no-boost', action='store_true', help='disable sparse-corner boosting (pilot_frac=1.0)')
     return ap
 
@@ -216,7 +222,8 @@ def main():
                                             z_range_mode=config['z_range_mode'], z_cap=config['z_cap'],
                                             igm=config['igm'], host_dust=config['host_dust'],
                                             template_set=config['template_set'],
-                                            iin_model=config['iin_model'])
+                                            iin_model=config['iin_model'],
+                                            mu_tilt=config['mu_tilt'])
         except Exception as e:
             print(f'  FAILED {cls["name"]}: {e!r}', flush=True)
             continue

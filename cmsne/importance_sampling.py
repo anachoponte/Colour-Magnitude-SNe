@@ -301,23 +301,79 @@ def _proposal_density(proposal, z, mu, lensed):
     return np.where(in_z & in_mu, 1.0 / (z_width * mu_width), 0.0)
 
 
+def sample_mu_tilted(u, alpha, lo=2.0, hi=50.0):
+    """Inverse-CDF draw from the tilted magnification proposal p_tilt(mu) ~ mu^-alpha on [lo, hi].
+
+    ``u`` is a uniform deviate on [0, 1) (scalar or array):
+
+    * alpha = 0: mu = lo + u (hi - lo), bit-for-bit ``np.random.uniform(lo, hi)`` for the same u;
+    * alpha = 1: mu = lo (hi/lo)^u;
+    * otherwise: mu = (lo^(1-alpha) + u (hi^(1-alpha) - lo^(1-alpha)))^(1/(1-alpha)).
+    """
+    if not (0.0 < lo < hi):
+        raise ValueError(f'need 0 < lo < hi, got ({lo}, {hi})')
+    u = np.asarray(u, dtype=float)
+    if alpha == 0:
+        mu = lo + (hi - lo) * u
+    elif alpha == 1:
+        mu = lo * (hi / lo) ** u
+    else:
+        a1 = 1.0 - alpha
+        mu = (lo ** a1 + u * (hi ** a1 - lo ** a1)) ** (1.0 / a1)
+    mu = np.clip(mu, lo, hi)          # guard round-off at the edges only
+    return float(mu) if mu.ndim == 0 else mu
+
+
+def mu_tilt_ratio(mu, alpha, lo=2.0, hi=50.0):
+    """Importance ratio p_uniform(mu) / p_tilt(mu) for the mu^-alpha proposal on [lo, hi].
+
+    p_tilt(mu) = mu^-alpha / C with C = ln(hi/lo) (alpha = 1) or
+    (hi^(1-alpha) - lo^(1-alpha)) / (1 - alpha); p_uniform = 1 / (hi - lo).
+    So the ratio is C mu^alpha / (hi - lo) -- mu ln(25) / 48 at alpha = 1 on [2, 50] --
+    and exactly 1 at alpha = 0.
+    """
+    mu = np.asarray(mu, dtype=float)
+    if alpha == 0:
+        r = np.ones_like(mu)
+    else:
+        if alpha == 1:
+            c = np.log(hi / lo)
+        else:
+            a1 = 1.0 - alpha
+            c = (hi ** a1 - lo ** a1) / a1
+        r = c * mu ** alpha / (hi - lo)
+    return float(r) if r.ndim == 0 else r
+
+
+def make_mu_sampler(alpha, magnification_range=(2.0, 50.0)):
+    """Zero-argument mu sampler for ``generate_many(mu_sampler=...)``, or ``None`` at alpha = 0.
+
+    Each call consumes exactly one ``np.random.uniform()``, in the same RNG slot as the
+    default ``np.random.uniform(*magnification_range)``. At alpha = 0 it returns ``None``
+    so the caller keeps its own uniform draw (identical output by construction)."""
+    if alpha == 0:
+        return None
+    lo, hi = magnification_range
+    return lambda: sample_mu_tilted(np.random.uniform(), alpha, lo, hi)
+
+
 def generate_with_boosting(gen, n, kind, z_range, abs_mag_avg, abs_mag_sig,
                            rate_weight_fn, magnification_range=(2.0, 50.0),
                            mjd_range=None, mjd_high=None, pilot_frac=0.85,
                            band_pair_keys=BAND_PAIR_KEYS, magnitude_key='peakmag',
-                           n_bins=8, ess_floor_fraction=0.05):
+                           n_bins=8, ess_floor_fraction=0.05, mu_tilt_alpha=0.0):
     """Pilot+boost importance sampling for one class's event generation.
 
     Draws a pilot population from the existing uniform proposal (unchanged
-    ``gen.generate_many``), diagnoses sparse (colour, magnitude) cells from the
-    pilot's own weighted ESS, fits a boost proposal over latent
+    ``gen.generate_many``; magnification optionally tilted, see ``mu_tilt_alpha``),
+    diagnoses sparse (colour, magnitude) cells from the pilot's own weighted ESS, fits a boost proposal over latent
     (z[, magnification]) for each flagged cell, draws a boost population from
     it via ``gen.generate_one``, and returns the combined population with every
     event's weight corrected for the resulting mixture-proposal density --
     including pilot-origin events, not only boost-origin ones. When
     ``pilot_frac=1.0`` or nothing is flagged, every returned weight equals
-    ``rate_weight_fn(z, magnification)`` exactly, matching today's production
-    behaviour.
+    ``rate_weight_fn(z, magnification)`` exactly (times ``mu_tilt_ratio`` when
+    tilted), matching today's production behaviour.
 
     :param gen: a :class:`cmsne.multicolour.MultiColourGenerator`-API object
         (``generate_many``/``generate_one``).
@@ -325,26 +381,51 @@ def generate_with_boosting(gen, n, kind, z_range, abs_mag_avg, abs_mag_sig,
     :param kind: ``'lensed'`` or ``'unlensed'`` (as for ``generate_many``).
     :param rate_weight_fn: callable ``(z, magnification) -> weight``.
     :param pilot_frac: fraction of ``n`` spent on the pilot stage.
+    :param mu_tilt_alpha: draw the pilot (and the uniform top-up) magnification from
+        p_tilt ~ mu^-alpha on ``magnification_range`` instead of uniformly (lensed
+        classes only). Every weight is corrected exactly: the pilot component of the
+        mixture density becomes ``f_pilot * p_tilt / p_uniform``, so a pilot-only run
+        gets ``rate_weight_fn * mu_tilt_ratio(mu)``. Boost proposals are unchanged.
+        ``0`` (default) is the uniform draw, identical to the untilted code.
     :return: ``(events, boost_info)``, where ``boost_info`` has ``'n_pilot'``,
-        ``'n_boost'``, and ``'flagged_cells'`` (each flagged cell's band pair,
+        ``'n_boost'``, ``'mu_tilt_alpha'`` (the tilt actually applied: 0 for
+        unlensed classes), and ``'flagged_cells'`` (each flagged cell's band pair,
         ranges, pilot ESS/floor, and which fallback tier its proposal used).
     """
     lensed = (kind == 'lensed')
+    alpha = float(mu_tilt_alpha) if lensed else 0.0
+    mu_sampler = make_mu_sampler(alpha, magnification_range)
+
+    def tilt_ratio(mu):
+        # p_uniform / p_tilt per event; exactly 1 when untilted or unlensed.
+        if alpha == 0:
+            return np.ones(len(mu))
+        return mu_tilt_ratio(np.asarray(mu, dtype=float), alpha, *magnification_range)
+
     if mjd_range is None:
         mjd_range = (survey_dates[0], survey_dates[3])
     n_pilot = n if pilot_frac >= 1.0 else int(round(n * pilot_frac))
     n_boost = n - n_pilot
 
+    # mu_sampler is passed only when tilting, so the default path calls generate_many
+    # exactly as before (keeps duck-typed generators without the kwarg working).
+    tilt_kw = {} if mu_sampler is None else {'mu_sampler': mu_sampler}
     pilot = gen.generate_many(n_pilot, kind, z_range, abs_mag_avg, abs_mag_sig,
                               magnification_range=magnification_range,
-                              mjd_range=mjd_range, mjd_high=mjd_high)
+                              mjd_range=mjd_range, mjd_high=mjd_high, **tilt_kw)
     if not pilot or n_boost <= 0:
-        for e in pilot:
-            e['weight'] = float(rate_weight_fn(e['z'], e['magnification']))
+        r_p = tilt_ratio([e['magnification'] for e in pilot])
+        for e, r_i in zip(pilot, r_p):
+            e['weight'] = float(rate_weight_fn(e['z'], e['magnification']) * r_i)
         return pilot, {'n_pilot': n_pilot, 'n_boost': 0, 'n_uniform_topup': 0,
-                       'total_attempted': n_pilot, 'flagged_cells': []}
+                       'total_attempted': n_pilot, 'mu_tilt_alpha': alpha,
+                       'flagged_cells': []}
 
+    # Pilot weights under the pilot's own (tilted) proposal: rate_weight_fn assumes a
+    # uniform draw, so multiply by p_uniform/p_tilt (== 1 untilted).
     pilot_rw = np.array([rate_weight_fn(e['z'], e['magnification']) for e in pilot])
+    if alpha != 0:
+        pilot_rw = pilot_rw * tilt_ratio([e['magnification'] for e in pilot])
     flagged = diagnose_sparse_cells(pilot, pilot_rw, band_pair_keys, magnitude_key,
                                     n_bins, ess_floor_fraction)
     if not flagged:
@@ -358,13 +439,15 @@ def generate_with_boosting(gen, n, kind, z_range, abs_mag_avg, abs_mag_sig,
         # not just an overall normalisation.
         topup = gen.generate_many(n_boost, kind, z_range, abs_mag_avg, abs_mag_sig,
                                   magnification_range=magnification_range,
-                                  mjd_range=mjd_range, mjd_high=mjd_high)
+                                  mjd_range=mjd_range, mjd_high=mjd_high, **tilt_kw)
         all_pilot = pilot + topup
-        for e in all_pilot:
-            e['weight'] = float(rate_weight_fn(e['z'], e['magnification']))
+        r_all = tilt_ratio([e['magnification'] for e in all_pilot])
+        for e, r_i in zip(all_pilot, r_all):
+            e['weight'] = float(rate_weight_fn(e['z'], e['magnification']) * r_i)
         return all_pilot, {'n_pilot': n_pilot, 'n_boost': 0,
                            'n_uniform_topup': n_boost,
                            'total_attempted': n_pilot + n_boost,
+                           'mu_tilt_alpha': alpha,
                            'flagged_cells': []}
 
     deficits = np.array([max(cell['floor'] - cell['ess'], 1e-9) for cell in flagged])
@@ -408,7 +491,12 @@ def generate_with_boosting(gen, n, kind, z_range, abs_mag_avg, abs_mag_sig,
     for cell_idx, proposal in enumerate(proposals):
         p_boost_total += f_boost_per_cell[cell_idx] * _proposal_density(proposal, all_z, all_mu, lensed)
 
-    p_mix_relative = np.maximum(f_pilot + p_boost_total / p_uniform_const, 1e-12)
+    # Deterministic-mixture weighting: every event, pilot- or boost-origin, is weighted
+    # by the full mixture density q = f_pilot p_pilot + sum_k f_k p_k, here relative to
+    # the uniform proposal p_uniform_const. The pilot component is the mu^-alpha tilt,
+    # p_pilot / p_uniform = p_tilt(mu) / p_uniform(mu) = 1 / mu_tilt_ratio(mu) (1 untilted).
+    pilot_term = f_pilot if alpha == 0 else f_pilot / tilt_ratio(all_mu)
+    p_mix_relative = np.maximum(pilot_term + p_boost_total / p_uniform_const, 1e-12)
     # ``rate_weight_fn`` carries 1/(n * p_uniform) from the caller's
     # ``n_attempted = n``, but ``boost_counts = np.maximum(1, ...)`` can sum to
     # more than ``n_boost`` when many cells are flagged, so the attempts
@@ -420,4 +508,6 @@ def generate_with_boosting(gen, n, kind, z_range, abs_mag_avg, abs_mag_sig,
     return all_events, {'n_pilot': n_pilot_attempted, 'n_boost': n_boost_attempted,
                         'n_uniform_topup': 0, 'total_attempted': total_attempted,
                         'attempt_correction': attempt_correction,
+                        'boost_counts': [int(c) for c in boost_counts],
+                        'mu_tilt_alpha': alpha,
                         'flagged_cells': flagged}

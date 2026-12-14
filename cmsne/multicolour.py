@@ -371,13 +371,18 @@ class MultiColourGenerator:
     def generate_many(self, n, kind, z_range, abs_mag_avg, abs_mag_sig,
                       magnification_range=(2.0, 50.0),
                       mjd_range=(survey_dates[0], survey_dates[3]),
-                      mjd_high=None, min_detections=None, verbose=False):
+                      mjd_high=None, min_detections=None, verbose=False,
+                      mu_sampler=None):
         """Draw ``n`` events of one class and keep the detected ones.
 
         :param kind: ``'lensed'`` applies a magnification drawn from
             ``magnification_range``; anything else is unlensed (magnification 1).
         :param z_range: redshift sampling range for this source/class.
         :param abs_mag_avg, abs_mag_sig: peak absolute-magnitude distribution.
+        :param mu_sampler: optional zero-argument callable returning one
+            magnification (e.g. :func:`cmsne.importance_sampling.make_mu_sampler`),
+            called in place of ``np.random.uniform(*magnification_range)`` for
+            lensed events only. ``None`` (default) keeps the uniform draw.
         """
         if min_detections is None:
             min_detections = self.min_detections
@@ -385,7 +390,10 @@ class MultiColourGenerator:
         pop = []
         for _ in range(n):
             z = np.random.uniform(*z_range)
-            mu = np.random.uniform(*magnification_range) if lensed else 1.0
+            if lensed:
+                mu = mu_sampler() if mu_sampler is not None else np.random.uniform(*magnification_range)
+            else:
+                mu = 1.0
             abs_mag = np.random.normal(abs_mag_avg, abs_mag_sig)
             times = np.random.uniform(*mjd_range)
             ra, dec = create_sky_pointings(10)
