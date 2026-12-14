@@ -17,8 +17,18 @@ Class mapping (cmsne class key -> V19 subtypes):
 
 * ``sn1bc`` -> SN IIb + Ib + Ic + Ic-BL, subtype probabilities from Shivvers et al.
   (2017) Table 3 (see :data:`SHIVVERS17_SE_FRACTIONS`), uniform within a subtype.
-* ``sn2l``  -> the SN II fast decliners (DECIDE-1; see :data:`V19_SN2L`).
-* ``sn2p``  -> the remaining SN II templates (:data:`V19_SN2P`).
+* ``sn2l``  -> the SN II fast decliners, Delta V_50 > :data:`SN2L_DV50_CUT` = 1.0 mag
+  (DECIDE-1; see :data:`V19_SN2L`).
+* ``sn2p``  -> the remaining SN II templates (:data:`V19_SN2P`), except SN 1987A,
+  which is excluded from both (:data:`V19_SNII_EXCLUDED`).
+
+Why 1.0 mag and not Faran et al.'s 0.5 mag (user decision, 14 Dec 2026): the literal
+0.5-mag cut put 15 of the 23 V19 SN II into II-L, because V19 samples the continuous
+II-P/II-L decline-rate distribution (Anderson et al. 2014, ApJ 786, 67) rather than two
+distinct classes. The stricter cut keeps sn2p's light-curve-shape distribution
+representative of the bulk of SNe II, and sn2p carries 55% of the CC rate
+(:data:`cmsne.lsst.CC_FRACTIONS`). Faran's 0.5 mag is kept as
+:data:`FARAN14_DV50_CUT` for reference only.
 * ``sn2n``  -> SN IIn (the V19 comparison variant).
 * ``Ia``    -> ``salt3`` in every set.
 
@@ -44,7 +54,17 @@ import sncosmo
 # ---- DECIDE-1: SN II-L vs II-P -----------------------------------------------------------
 #: Faran et al. (2014, MNRAS 445, 554) define SNe II-L as declining by more than 0.5 mag
 #: in V over the first 50 days after V-band maximum.
-FARAN14_DV50_CUT = 0.5
+FARAN14_DV50_CUT = 0.5   # reference only; not the cut used
+
+#: The II-L cut actually used: Delta V_50 > 1.0 mag (user decision, 14 Dec 2026; see the
+#: module docstring for why it replaces :data:`FARAN14_DV50_CUT`).
+SN2L_DV50_CUT = 1.0
+
+#: SN II templates excluded from BOTH sn2l and sn2p, with the reason.
+V19_SNII_EXCLUDED = {
+    '1987a': 'peculiar blue-supergiant-progenitor event (slow rise to a ~85-d maximum); '
+             'neither a II-L nor a II-P, so it is not used for either class',
+}
 
 #: Rest-frame (z=0) V-band decline ``Delta V_50`` [mag] of each V19 SN II ``-corr``
 #: template, computed by :func:`delta_v50` (sncosmo ``bessellv``, AB, 0.1-day grid).
@@ -56,7 +76,7 @@ FARAN14_DV50_CUT = 0.5
 #: The same SN -> class labels are used for the raw (``v19_raw``) templates: the
 #: classification is a property of the SN, and the raw 2009N template has a 0.4-mag
 #: one-epoch V spike at +50 d that would otherwise flip it (raw dV50 1.70 vs 0.02).
-#: Note: SN 1987A (peculiar, slow-rising) falls in the fast-decliner set by this rule.
+#: SN 1987A's value is recorded but it is excluded (:data:`V19_SNII_EXCLUDED`).
 V19_SNII_DV50 = {
     '1987a': 1.221, '1999em': 0.157, '2004et': 0.326, '2007od': 0.739,
     '2008bj': 0.631, '2008in': 0.359, '2009bw': 0.812, '2009dd': 0.804,
@@ -65,10 +85,13 @@ V19_SNII_DV50 = {
     '2013ej': 0.944, '2013fs': 0.846, '2014g': 1.340, '2016bkv': 1.208,
     '2016x': 0.683, 'asassn14jb': -0.049, 'asassn15oz': 0.749,
 }
-#: Fast decliners (dV50 > 0.5): the ``sn2l`` templates.
-V19_SN2L = sorted(k for k, v in V19_SNII_DV50.items() if v > FARAN14_DV50_CUT)
-#: The remaining SN II: the ``sn2p`` templates.
-V19_SN2P = sorted(k for k, v in V19_SNII_DV50.items() if v <= FARAN14_DV50_CUT)
+#: Fast decliners (dV50 > SN2L_DV50_CUT): the ``sn2l`` templates.
+#: = ['2009kr', '2013by', '2014g', '2016bkv'].
+V19_SN2L = sorted(k for k, v in V19_SNII_DV50.items()
+                  if v > SN2L_DV50_CUT and k not in V19_SNII_EXCLUDED)
+#: The remaining SN II (18 templates): the ``sn2p`` templates.
+V19_SN2P = sorted(k for k, v in V19_SNII_DV50.items()
+                  if v <= SN2L_DV50_CUT and k not in V19_SNII_EXCLUDED)
 
 # ---- DECIDE-3: stripped-envelope subtype probabilities -------------------------------------
 #: Relative fractions of the stripped-envelope subtypes, Shivvers et al. (2017, PASP 129,
@@ -163,7 +186,9 @@ class TemplateLibrary:
             suf = '-corr' if corr else ''
             split = {'SN II-L': ['v19-%s%s' % (s, suf) for s in V19_SN2L],
                      'SN II-P': ['v19-%s%s' % (s, suf) for s in V19_SN2P]}
-            missing = set(split['SN II-L'] + split['SN II-P']) ^ set(self.subtypes.get('SN II', []))
+            excl = {'v19-%s%s' % (s, suf) for s in V19_SNII_EXCLUDED}
+            missing = (set(split['SN II-L'] + split['SN II-P'])
+                       ^ (set(self.subtypes.get('SN II', [])) - excl))
             if missing:
                 raise RuntimeError('V19 SN II registry disagrees with the recorded dV50 '
                                    'table: %s' % sorted(missing))

@@ -53,6 +53,13 @@ guarded('test_template_library_counts', t_counts)
 def t_mapping():
     from cmsne.templates import TemplateLibrary, V19_SN2L, V19_SN2P
     ok, det = True, []
+    # user ruling 14 Dec 2026: cut 1.0 mag, 1987A excluded from both
+    ok = ok and V19_SN2L == ['2009kr', '2013by', '2014g', '2016bkv']
+    ok = ok and V19_SN2P == sorted([
+        '1999em', '2004et', '2007od', '2008bj', '2008in', '2009bw', '2009dd', '2009ib',
+        '2009n', '2012a', '2012aw', '2013ab', '2013am', '2013ej', '2013fs', '2016x',
+        'asassn14jb', 'asassn15oz'])
+    ok = ok and '1987a' not in V19_SN2L + V19_SN2P and '2013ej' in V19_SN2P
     for name, suf in (('v19', '-corr'), ('v19_raw', '')):
         lib = TemplateLibrary(name)
         st = lib.subtypes
@@ -60,7 +67,7 @@ def t_mapping():
         ok = ok and sorted(lib.sources('sn1bc')) == sorted(se)
         ok = ok and sorted(lib.sources('nugent-sn1bc')) == sorted(se)     # long form accepted
         p, l = set(lib.sources('sn2p')), set(lib.sources('sn2l'))
-        ok = ok and not (p & l) and (p | l) == set(st['SN II'])
+        ok = ok and not (p & l) and (p | l) == set(st['SN II']) - {f'v19-1987a{suf}'}
         ok = ok and l == {f'v19-{s}{suf}' for s in V19_SN2L}
         ok = ok and p == {f'v19-{s}{suf}' for s in V19_SN2P}
         ok = ok and sorted(lib.sources('sn2n')) == sorted(st['SN IIn'])
@@ -76,17 +83,19 @@ guarded('test_template_library_mapping', t_mapping)
 # ---- DECIDE-1: recorded dV50 table reproduces ---------------------------------------
 def t_dv50():
     from cmsne.templates import (V19_SNII_DV50, V19_SN2L, V19_SN2P, FARAN14_DV50_CUT,
-                                 delta_v50)
-    ok, bad = FARAN14_DV50_CUT == 0.5, []
-    ok = ok and sorted(V19_SNII_DV50) == sorted(V19_SN2L + V19_SN2P)
+                                 SN2L_DV50_CUT, V19_SNII_EXCLUDED, delta_v50)
+    ok, bad = FARAN14_DV50_CUT == 0.5 and SN2L_DV50_CUT == 1.0, []
+    ok = ok and sorted(V19_SNII_EXCLUDED) == ['1987a']
+    ok = ok and sorted(V19_SNII_DV50) == sorted(V19_SN2L + V19_SN2P + ['1987a'])
     for sn, rec in V19_SNII_DV50.items():
         d = delta_v50(f'v19-{sn}-corr')
         if not (np.isfinite(d) and abs(d - rec) < 0.005):
             bad.append(f'{sn}: {d:.3f} vs {rec:.3f}')
-        if (d > FARAN14_DV50_CUT) != (sn in V19_SN2L):
+        if sn not in V19_SNII_EXCLUDED and (d > SN2L_DV50_CUT) != (sn in V19_SN2L):
             bad.append(f'{sn}: misclassified ({d:.3f})')
     ok = ok and not bad
-    return ok, (bad or f'{len(V19_SNII_DV50)} SN II, {len(V19_SN2L)} II-L, {len(V19_SN2P)} II-P')
+    return ok, (bad or f'{len(V19_SNII_DV50)} SN II, {len(V19_SN2L)} II-L, {len(V19_SN2P)} II-P, '
+                       f'{len(V19_SNII_EXCLUDED)} excluded')
 guarded('test_template_dv50_table_reproduces', t_dv50)
 
 
