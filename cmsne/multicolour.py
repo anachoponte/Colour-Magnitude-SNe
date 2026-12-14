@@ -226,9 +226,12 @@ class MultiColourGenerator:
         self.template_set = template_set
         lib = TemplateLibrary(template_set)
         self.library = lib if (lib.is_multi(source) and not self.is_ia) else None
+        # Loaded once (fail fast: no silent fallback) and reused by generate_one.
+        # sncosmo.Model(source=<instance>) takes a shallow copy with its own parameter
+        # array, so per-event amplitude/z/effects never touch these instances.
+        self._sources = {}
         if self.library is not None:
-            for name in self.library.sources(source):     # fail fast: no silent fallback
-                load_source(name)
+            self._sources = {name: load_source(name) for name in self.library.sources(source)}
 
     _PEAK0_CACHE = {}
 
@@ -297,8 +300,11 @@ class MultiColourGenerator:
         if source is None:
             model = sncosmo.Model(source=self.source)
         else:
-            from .templates import load_source
-            model = sncosmo.Model(source=load_source(source))
+            src = self._sources.get(source)
+            if src is None:                      # explicit source= outside the library
+                from .templates import load_source
+                src = self._sources[source] = load_source(source)
+            model = sncosmo.Model(source=src)
         host_ebv = None
         if self.is_ia:
             x1 = skewnorm.rvs(-8.24, 1.23, 1.67)

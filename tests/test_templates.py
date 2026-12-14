@@ -285,6 +285,58 @@ def t_zrange():
 guarded('test_template_detectable_range_bluest', t_zrange)
 
 
+# ---- cached Source instances leak no state between events -----------------------------
+def _same_features(a, b):
+    if a is None or b is None:
+        return a is None and b is None
+    if set(a) != set(b):
+        return False
+    for k in a:
+        if k == 'template':
+            if a[k] != b[k]:
+                return False
+            continue
+        if not np.allclose(np.asarray(a[k], float), np.asarray(b[k], float),
+                           rtol=1e-12, equal_nan=True):
+            return False
+    return True
+
+def t_no_state_leak():
+    from cmsne.multicolour import MultiColourGenerator
+    from cmsne.opsim import create_sky_pointings
+    from cmsne.config import survey_dates
+    name = 'v19-2009n-corr'
+    probe = MultiColourGenerator('nugent-sn2p', template_set='v19')
+    for s in range(200):                      # a sky position / epoch the cadence covers
+        np.random.seed(s)
+        t0 = np.random.uniform(survey_dates[0], survey_dates[3])
+        ra, dec = create_sky_pointings(10)
+        if len(ra) and probe.generate_one(0.1, -18.5, 5.0, t0, ra[0], dec[0], source=name):
+            break
+    # (z, abs_mag, mu, seed): the same template, different amplitude / z / dust draw
+    evs = [(0.10, -18.5, 5.0, 100), (0.30, -17.0, 12.0, 200), (0.05, -16.0, 2.0, 300)]
+    ok, det = True, []
+    for kw in ({'host_dust': 'r14_vincenzi21', 'igm': True}, {}):
+        shared = MultiColourGenerator('nugent-sn2p', template_set='v19', **kw)
+        inst = shared._sources[name]
+        p0 = inst.parameters.copy()
+        n_det = 0
+        for z, am, mu, seed in evs:
+            np.random.seed(seed)
+            a = shared.generate_one(z, am, mu, t0, ra[0], dec[0], source=name)
+            fresh = MultiColourGenerator('nugent-sn2p', template_set='v19', **kw)
+            fresh._sources = {}                        # force a registry-fresh Source
+            np.random.seed(seed)
+            b = fresh.generate_one(z, am, mu, t0, ra[0], dec[0], source=name)
+            ok = ok and _same_features(a, b)
+            n_det += a is not None
+        ok = ok and shared._sources[name] is inst and np.array_equal(inst.parameters, p0)
+        ok = ok and n_det >= 2
+        det.append(f'{kw or "no effects"}: {n_det}/3 detected, all equal fresh-model output')
+    return ok, '; '.join(det)
+guarded('test_template_cached_source_no_state_leak', t_no_state_leak)
+
+
 # ---- CLI plumbing + docstring ---------------------------------------------------------
 def t_cli():
     import inspect
