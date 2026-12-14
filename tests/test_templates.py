@@ -347,7 +347,7 @@ def t_cli():
     from cmsne.multicolour import MultiColourGenerator
     ok = inspect.signature(rds.run_class).parameters['template_set'].default == 'nugent'
     src = open(os.path.join(_ROOT, 'scripts', 'run_dual_schema.py')).read()
-    ok = ok and "'--template-set'" in src and "'template_set': args.template_set" in src
+    ok = ok and "'--template-set'" in src and "'config': resolve_config(args)" in src
     for cls in (DualSchemaGenerator, TrajectoryGenerator, MultiColourGenerator):
         ok = ok and inspect.signature(cls.__init__).parameters['template_set'].default == 'nugent'
     ok = ok and 'source' in inspect.signature(MultiColourGenerator.generate_one).parameters

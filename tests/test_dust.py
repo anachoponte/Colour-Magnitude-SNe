@@ -179,7 +179,7 @@ def t_cli():
     from cmsne.trajectory import DualSchemaGenerator, TrajectoryGenerator
     ok = inspect.signature(rds.run_class).parameters['host_dust'].default is None
     src = open(os.path.join(_ROOT, 'scripts', 'run_dual_schema.py')).read()
-    ok = ok and "'--host-dust'" in src and "'host_dust': args.host_dust" in src
+    ok = ok and "'--host-dust'" in src and "'config': resolve_config(args)" in src
     for cls in (DualSchemaGenerator, TrajectoryGenerator):
         ok = ok and inspect.signature(cls.__init__).parameters['host_dust'].default is None
     return ok, '--host-dust flag, run_class kwarg, manifest key, subclass kwargs'

@@ -130,7 +130,7 @@ def t_plumbing():
               TrajectoryGenerator.__init__, MultiColourGenerator.__init__):
         ok = ok and 'iin_model' in inspect.signature(f).parameters
     src = open(os.path.join(_ROOT, 'scripts', 'run_dual_schema.py')).read()
-    ok = ok and "'--iin-model'" in src and "'iin_model': args.iin_model" in src
+    ok = ok and "'--iin-model'" in src and "'config': resolve_config(args)" in src
     return ok, 'CLI flag, manifest key, signatures'
 guarded('test_iin_model_plumbing', t_plumbing)
 

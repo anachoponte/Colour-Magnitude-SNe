@@ -53,6 +53,52 @@ def _git_commit():
         return 'unknown'
 
 
+# Named configurations. Each preset fixes every overridable physics flag; an explicit flag
+# on the command line wins over the preset, and with no preset the DEFAULTS apply.
+# z_cap is None everywhere (set per run with --z-cap). SN Ia stays salt3 / no host dust.
+_R14 = 'r14_vincenzi21'
+PRESETS = {
+    'legacy':        dict(template_set='nugent',  z_range_mode='rband',      igm=False, host_dust=None, iin_model='bb'),
+    'nugent_ext':    dict(template_set='nugent',  z_range_mode='detectable', igm=True,  host_dust=_R14, iin_model='bb'),
+    'v19_base':      dict(template_set='v19',     z_range_mode='detectable', igm=True,  host_dust=_R14, iin_model='bb'),
+    'v19_base_supp': dict(template_set='v19',     z_range_mode='detectable', igm=True,  host_dust=_R14, iin_model='bb_supp'),
+    'v19_iin':       dict(template_set='v19',     z_range_mode='detectable', igm=True,  host_dust=_R14, iin_model='v19'),
+    'v19_raw':       dict(template_set='v19_raw', z_range_mode='detectable', igm=True,  host_dust=None, iin_model='bb'),
+}
+DEFAULTS = dict(template_set='nugent', z_range_mode='rband', z_cap=None, igm=False,
+                host_dust=None, iin_model='bb')
+
+
+def resolve_config(args):
+    """Resolved physics configuration: DEFAULTS, then the preset, then explicit flags.
+
+    ``args`` is a parsed namespace in which every overridable flag defaults to None
+    ("not given"). ``--host-dust none`` explicitly turns host dust off over a preset."""
+    cfg = dict(DEFAULTS)
+    if getattr(args, 'preset', None):
+        cfg.update(PRESETS[args.preset])
+    for k in DEFAULTS:
+        v = getattr(args, k, None)
+        if v is not None:
+            cfg[k] = v
+    if isinstance(cfg['host_dust'], str) and cfg['host_dust'].lower() == 'none':
+        cfg['host_dust'] = None
+    return cfg
+
+
+def build_manifest(args, stamp):
+    """Run manifest: resolved config, preset name, provenance (git commit, OpSim DB, sncosmo)."""
+    import sncosmo
+    from cmsne.config import MY_OPSIM_DB
+    return {'started_utc': stamp, 'git_commit': _git_commit(),
+            'host': platform.node(), 'python': platform.python_version(),
+            'sncosmo_version': sncosmo.__version__,
+            'opsim_db': MY_OPSIM_DB,
+            'preset': getattr(args, 'preset', None), 'config': resolve_config(args),
+            'n_per_class': args.n, 'min_detections': args.min_detections,
+            'classes': [c['name'] for c in CLASSES]}
+
+
 def class_z_range(source, z_range_mode='rband', z_cap=None, template_set='nugent',
                   iin_model='bb'):
     """Redshift sampling range for one class.
@@ -110,7 +156,7 @@ def run_class(cls, n, seed, min_detections=5, pilot_frac=0.85,
     return pop, z_range, boost_info
 
 
-def main():
+def build_parser():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--n', type=int, default=100000, help='attempts per class')
     ap.add_argument('--class-index', type=int, default=None, help='run one class (array mode)')
@@ -118,25 +164,34 @@ def main():
                     help='minimum detected visits (SNR > 5) required for event detection (default: 5, Ponte Perez et al. 2025)')
     ap.add_argument('--out', default=None)
     ap.add_argument('--seed', type=int, default=1)
-    ap.add_argument('--z-range-mode', choices=['rband', 'detectable'], default='rband',
+    ap.add_argument('--preset', choices=sorted(PRESETS), default=None,
+                    help='named physics configuration (see PRESETS); explicit flags below override it. '
+                         'No preset = the flag defaults (identical to --preset legacy)')
+    ap.add_argument('--z-range-mode', choices=['rband', 'detectable'], default=None,
                     help="redshift sampling range: 'rband' = template covers observed r (default); "
                          "'detectable' = detectable in any LSST band")
     ap.add_argument('--z-cap', type=float, default=None, help='upper bound on the sampled redshift')
-    ap.add_argument('--igm', action='store_true', help='apply Inoue+2014 IGM absorption')
+    ap.add_argument('--igm', action=argparse.BooleanOptionalAction, default=None,
+                    help='apply Inoue+2014 IGM absorption (default: off); --no-igm overrides a preset')
     ap.add_argument('--host-dust', default=None, metavar='PRIOR',
                     help='host-galaxy dust prior for core-collapse events, a key of '
-                         'cmsne.dust.HOST_DUST_PRIORS (default: none)')
-    ap.add_argument('--template-set', choices=['nugent', 'v19', 'v19_raw'], default='nugent',
+                         'cmsne.dust.HOST_DUST_PRIORS (default: none; "none" overrides a preset)')
+    ap.add_argument('--template-set', choices=['nugent', 'v19', 'v19_raw'], default=None,
                     help="per-event SED templates for core-collapse classes: 'nugent' = one "
                          "Nugent template per class (default); 'v19' = Vincenzi+2019 -corr; "
                          "'v19_raw' = Vincenzi+2019 non-corrected (cmsne.templates)")
-    ap.add_argument('--iin-model', choices=['v19', 'bb', 'bb_supp'], default='bb',
+    ap.add_argument('--iin-model', choices=['v19', 'bb', 'bb_supp'], default=None,
                     help="SN IIn template under --template-set v19/v19_raw: 'bb' = nugent-sn2n, "
-                         "a pure blackbody (default); 'bb_supp' = blackbody with the Ponte Perez+2025 "
+                         "a pure blackbody (default 'bb'); 'bb_supp' = blackbody with the Ponte Perez+2025 "
                          "Eq. 10 UV suppression (cmsne.uv_suppression); 'v19' = V19 IIn templates. "
                          "Must be 'bb' with --template-set nugent (rejected otherwise)")
     ap.add_argument('--no-boost', action='store_true', help='disable sparse-corner boosting (pilot_frac=1.0)')
-    args = ap.parse_args()
+    return ap
+
+
+def main():
+    args = build_parser().parse_args()
+    config = resolve_config(args)
 
     which = [args.class_index] if args.class_index is not None else list(range(len(CLASSES)))
 
@@ -144,15 +199,10 @@ def main():
     out = args.out or os.path.join(_ROOT, 'results', f'dual_{stamp}')
     os.makedirs(out, exist_ok=True)
     if args.class_index is None or args.class_index == 0:
-        json.dump({'started_utc': stamp, 'git_commit': _git_commit(),
-                   'host': platform.node(), 'python': platform.python_version(),
-                   'opsim_db': os.environ.get('CMSNE_OPSIM_DB', '(config default)'),
-                   'n_per_class': args.n, 'min_detections': args.min_detections,
-                   'z_range_mode': args.z_range_mode, 'z_cap': args.z_cap, 'igm': args.igm,
-                   'host_dust': args.host_dust, 'template_set': args.template_set, 'iin_model': args.iin_model,
-                   'classes': [c['name'] for c in CLASSES]},
-                  open(os.path.join(out, 'manifest.json'), 'w'), indent=2)
-    print(f'output dir : {out}\ncommit     : {_git_commit()}\nmin det    : {args.min_detections}\n', flush=True)
+        with open(os.path.join(out, 'manifest.json'), 'w') as f:
+            json.dump(build_manifest(args, stamp), f, indent=2)
+    print(f'output dir : {out}\ncommit     : {_git_commit()}\nmin det    : {args.min_detections}\n'
+          f'preset     : {args.preset}\nconfig     : {config}\n', flush=True)
 
     run_start = time.time()
     for i in which:
@@ -163,10 +213,10 @@ def main():
             pop, zr, boost_info = run_class(cls, args.n, args.seed + i,
                                             min_detections=args.min_detections,
                                             pilot_frac=1.0 if args.no_boost else 0.85,
-                                            z_range_mode=args.z_range_mode, z_cap=args.z_cap,
-                                            igm=args.igm, host_dust=args.host_dust,
-                                            template_set=args.template_set,
-                                            iin_model=args.iin_model)
+                                            z_range_mode=config['z_range_mode'], z_cap=config['z_cap'],
+                                            igm=config['igm'], host_dust=config['host_dust'],
+                                            template_set=config['template_set'],
+                                            iin_model=config['iin_model'])
         except Exception as e:
             print(f'  FAILED {cls["name"]}: {e!r}', flush=True)
             continue
