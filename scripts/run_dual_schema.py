@@ -53,8 +53,11 @@ def _git_commit():
         return 'unknown'
 
 
-def class_z_range(source, z_range_mode='rband', z_cap=None):
+def class_z_range(source, z_range_mode='rband', z_cap=None, template_set='nugent'):
     """Redshift sampling range for one class.
+
+    With a multi-template ``template_set`` the range is the union over the class's
+    templates (``z_max`` from the bluest-covering one), so no template is truncated.
 
     ``'rband'``: where the template covers observed r (the historical range).
     ``'detectable'``: where the event is detectable in any LSST band
@@ -62,23 +65,35 @@ def class_z_range(source, z_range_mode='rband', z_cap=None):
     ``z_cap``. The SN Ia rate comes from an interpolated DTD grid, so the Ia range
     is also capped at that grid's maximum redshift.
     """
+    from cmsne.templates import TemplateLibrary, load_source
+    lib = TemplateLibrary(template_set)
+    multi = lib.is_multi(source) and source != 'salt3'
     if z_range_mode == 'rband':
-        return redshift_limits(source, 'lsstr', 'lsstr')
+        if not multi:
+            return redshift_limits(source, 'lsstr', 'lsstr')
+        rngs = [redshift_limits(load_source(s), 'lsstr', 'lsstr') for s in lib.sources(source)]
+        return min(r[0] for r in rngs), max(r[1] for r in rngs)
     if z_range_mode != 'detectable':
         raise ValueError(f'unknown z_range_mode {z_range_mode!r}')
     if source == 'salt3':
         from cmsne.sn_rates import rate_grid
         grid_max = float(np.max(rate_grid()[0]))
         z_cap = grid_max if z_cap is None else min(float(z_cap), grid_max)
+    if multi:
+        return detectable_redshift_range([load_source(s) for s in lib.sources(source)],
+                                         z_cap=z_cap)
     return detectable_redshift_range(source, z_cap=z_cap)
 
 
 def run_class(cls, n, seed, min_detections=5, pilot_frac=0.85,
-              z_range_mode='rband', z_cap=None, igm=False, host_dust=None):
+              z_range_mode='rband', z_cap=None, igm=False, host_dust=None,
+              template_set='nugent'):
     np.random.seed(seed)
-    z_range = class_z_range(cls['source'], z_range_mode, z_cap)
+    z_range = class_z_range(cls['source'], z_range_mode, z_cap, template_set=template_set)
+    # cls['source'] stays the Nugent name: it keys CC_FRACTIONS and the rate weight.
+    # With a V19 template_set each event's own template is recorded as 'template'.
     gen = DualSchemaGenerator(cls['source'], min_detections=min_detections, igm=igm,
-                             host_dust=host_dust)
+                             host_dust=host_dust, template_set=template_set)
     pop, boost_info = generate_with_boosting(
         gen, n, cls['kind'], z_range, cls['am'], cls['sd'],
         rate_weight_fn=lambda z, mu: rate_weight(
@@ -108,6 +123,10 @@ def main():
     ap.add_argument('--host-dust', default=None, metavar='PRIOR',
                     help='host-galaxy dust prior for core-collapse events, a key of '
                          'cmsne.dust.HOST_DUST_PRIORS (default: none)')
+    ap.add_argument('--template-set', choices=['nugent', 'v19', 'v19_raw'], default='nugent',
+                    help="per-event SED templates for core-collapse classes: 'nugent' = one "
+                         "Nugent template per class (default); 'v19' = Vincenzi+2019 -corr; "
+                         "'v19_raw' = Vincenzi+2019 non-corrected (cmsne.templates)")
     ap.add_argument('--no-boost', action='store_true', help='disable sparse-corner boosting (pilot_frac=1.0)')
     args = ap.parse_args()
 
@@ -122,7 +141,7 @@ def main():
                    'opsim_db': os.environ.get('CMSNE_OPSIM_DB', '(config default)'),
                    'n_per_class': args.n, 'min_detections': args.min_detections,
                    'z_range_mode': args.z_range_mode, 'z_cap': args.z_cap, 'igm': args.igm,
-                   'host_dust': args.host_dust,
+                   'host_dust': args.host_dust, 'template_set': args.template_set,
                    'classes': [c['name'] for c in CLASSES]},
                   open(os.path.join(out, 'manifest.json'), 'w'), indent=2)
     print(f'output dir : {out}\ncommit     : {_git_commit()}\nmin det    : {args.min_detections}\n', flush=True)
@@ -137,7 +156,8 @@ def main():
                                             min_detections=args.min_detections,
                                             pilot_frac=1.0 if args.no_boost else 0.85,
                                             z_range_mode=args.z_range_mode, z_cap=args.z_cap,
-                                            igm=args.igm, host_dust=args.host_dust)
+                                            igm=args.igm, host_dust=args.host_dust,
+                                            template_set=args.template_set)
         except Exception as e:
             print(f'  FAILED {cls["name"]}: {e!r}', flush=True)
             continue

@@ -98,11 +98,20 @@ def detectable_redshift_range(source, bands=('lsstu', 'lsstg', 'lsstr', 'lssti',
     ``z_min`` is 0 unless the source's red edge sits blueward of every band at
     z = 0 (then it is the redshift that brings the red edge to the bluest band).
 
-    :param source: sncosmo source name, Source, or Model
+    For a multi-template class pass a list/tuple of sources: the range is then the
+    union over the templates, so ``z_max`` comes from the bluest-covering template
+    (smallest ``minwave``) and ``z_min`` from the reddest (largest ``maxwave``), and no
+    template is truncated by another's range. A template that does not cover a band
+    at some z in the union simply yields NaN there.
+
+    :param source: sncosmo source name, Source, or Model, or a list/tuple of them
     :param bands: sncosmo bandpass names, any one of which may detect the event
     :param z_cap: optional upper bound applied to the result
     :return: ``(z_min, z_max)`` as floats
     """
+    if isinstance(source, (list, tuple)):
+        rngs = [detectable_redshift_range(s, bands, z_cap) for s in source]
+        return float(min(r[0] for r in rngs)), float(max(r[1] for r in rngs))
     if isinstance(source, str):
         src = sncosmo.get_source(source)
     elif hasattr(source, 'source'):

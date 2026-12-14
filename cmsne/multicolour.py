@@ -202,9 +202,16 @@ class MultiColourGenerator:
         draws a host E(B-V) from it (the LAST per-attempt draw, after all existing
         latents), applies rest-frame CCM89 dust after the peak normalisation, and records
         ``host_ebv``. SN Ia never get host dust (SALT3's colour term already carries it).
+    :param template_set: a key of :data:`cmsne.templates.TEMPLATE_SETS`. ``'nugent'``
+        (default) uses ``source`` for every event and draws nothing extra. ``'v19'`` /
+        ``'v19_raw'`` draw each non-Ia event's template from
+        :class:`cmsne.templates.TemplateLibrary` inside :meth:`generate_one` (after the
+        existing latents, before ``host_ebv``) and record it as ``template``. ``source``
+        stays the class key (the Nugent name) used by the rate weight.
     """
 
-    def __init__(self, source='salt3', min_detections=5, igm=False, host_dust=None):
+    def __init__(self, source='salt3', min_detections=5, igm=False, host_dust=None,
+                 template_set='nugent'):
         self.source = source
         self.min_detections = min_detections
         self.igm = igm
@@ -215,6 +222,13 @@ class MultiColourGenerator:
                                  % (host_dust, sorted(HOST_DUST_PRIORS)))
         self.host_dust = host_dust
         self.is_ia = (source == 'salt3')
+        from .templates import TemplateLibrary, load_source
+        self.template_set = template_set
+        lib = TemplateLibrary(template_set)
+        self.library = lib if (lib.is_multi(source) and not self.is_ia) else None
+        if self.library is not None:
+            for name in self.library.sources(source):     # fail fast: no silent fallback
+                load_source(name)
 
     _PEAK0_CACHE = {}
 
@@ -223,7 +237,10 @@ class MultiColourGenerator:
         sncosmo's peak search each event, for sources whose only parameter is
         ``amplitude`` (fixed shape; others fall back to sncosmo). The rest-frame peak magnitude of a
         non-Ia template at unit amplitude is a constant, so cache it per source and
-        apply sncosmo's own amplitude rescaling (``Source.set_peakmag``)."""
+        apply sncosmo's own amplitude rescaling (``Source.set_peakmag``).
+
+        The cache is keyed on the MODEL's source name and version (not ``self.source``),
+        so per-event templates never reuse another template's peak."""
         if list(model.source.param_names) != ['amplitude']:
             # Shape depends on other parameters (salt2/salt3 x1, c, ...): the
             # unit-amplitude peak is not a constant, so use sncosmo's own call.
@@ -232,10 +249,12 @@ class MultiColourGenerator:
         z = model.parameters[0]
         if z <= 0.:
             raise ValueError('absolute magnitude undefined when z<=0.')
-        peak0 = self._PEAK0_CACHE.get(self.source)
+        name = getattr(model.source, 'name', None) or self.source
+        key = (name, getattr(model.source, 'version', None))
+        peak0 = self._PEAK0_CACHE.get(key)
         if peak0 is None:
-            src = sncosmo.get_source(self.source)
-            peak0 = self._PEAK0_CACHE[self.source] = (
+            src = sncosmo.get_source(name, version=key[1])
+            peak0 = self._PEAK0_CACHE[key] = (
                 src.peakmag('lsstr', 'ab'), float(src.parameters[0]))
         m = lensed_abs + _WMAP9.distmod(z).value
         model.set(amplitude=peak0[1] * 10. ** (0.4 * (peak0[0] - m)))
@@ -259,16 +278,27 @@ class MultiColourGenerator:
 
     def generate_one(self, z, abs_mag, magnification, times, ra, dec,
                      mjd_high=None, evolution_days=15.0, window=5.0,
-                     min_detections=None, verbose=False):
+                     min_detections=None, verbose=False, source=None):
         """One event through the cadence. ``magnification`` = 1 for an unlensed
         event. Returns the colour feature dict (with ``z``, ``magnification``
-        attached) or ``None`` if the event is never detected."""
+        attached) or ``None`` if the event is never detected.
+
+        :param source: this event's sncosmo template. ``None`` (default) means
+            ``self.source``, or, with a multi-template ``template_set``, one template
+            drawn here from the library (recorded as ``template``)."""
         if min_detections is None:
             min_detections = self.min_detections
         if mjd_high is None:
             mjd_high = survey_dates[3]
 
-        model = sncosmo.Model(source=self.source)
+        if source is None and self.library is not None:
+            # After the caller's latents, before host_ebv (see cmsne.templates).
+            source = self.library.draw(self.source)
+        if source is None:
+            model = sncosmo.Model(source=self.source)
+        else:
+            from .templates import load_source
+            model = sncosmo.Model(source=load_source(source))
         host_ebv = None
         if self.is_ia:
             x1 = skewnorm.rvs(-8.24, 1.23, 1.67)
@@ -309,6 +339,8 @@ class MultiColourGenerator:
         feat['magnification'] = magnification
         if host_ebv is not None:
             feat['host_ebv'] = host_ebv
+        if source is not None:
+            feat['template'] = source
         return feat
 
     def _event_features(self, lc, evolution_days, window, min_detections=5):
