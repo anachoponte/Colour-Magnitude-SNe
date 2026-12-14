@@ -41,3 +41,26 @@ def assert_equivalent(a, b, rtol=1e-12):
                                        err_msg=f'event {i} key {k}')
     assert sa[0] == sb[0] and np.array_equal(sa[1], sb[1]) and sa[2:] == sb[2:], \
         'RNG state differs after generation'
+
+
+GOLDEN_PATH = None
+
+
+def assert_matches_golden(name, features, rng_state, rtol=1e-12):
+    """Assert ``features`` / ``rng_state`` match the frozen pre-plan fixture
+    ``tests/fixtures/golden_cf79e32.pkl`` (see tests/make_golden.py) for case ``name``
+    (e.g. ``'generate_many/salt3'``). The RNG state is compared by sha256."""
+    import os, pickle
+    from make_golden import rng_hash
+    path = GOLDEN_PATH or os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                       'fixtures', 'golden_cf79e32.pkl')
+    with open(path, 'rb') as f:
+        gold = pickle.load(f)[name]
+    fa = gold['features']
+    assert len(fa) == len(features), f'{name}: event counts differ: golden {len(fa)} vs {len(features)}'
+    for i, (ea, eb) in enumerate(zip(fa, features)):
+        assert set(ea) == set(eb), f'{name} event {i}: keys differ'
+        for k in ea:
+            np.testing.assert_allclose(np.asarray(eb[k], dtype=float), np.asarray(ea[k], dtype=float),
+                                       rtol=rtol, equal_nan=True, err_msg=f'{name} event {i} key {k}')
+    assert rng_hash(rng_state) == gold['rng_sha256'], f'{name}: RNG state differs from golden'

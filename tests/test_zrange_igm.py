@@ -62,7 +62,7 @@ def t_igm_limits():
         T = igm_transmission(z, lrest * (1 + z))
         ok = ok and bool(np.all(T == 1.0))
     # T < 0.01 at rest 800 A for z >= 5. (The task brief says z >= 4, but Inoue+2014
-    # -- and eazy-py's reference implementation, agreed to 1e-15 -- give 0.042 there:
+    # -- and eazy-py's reference implementation, agree -- give 0.042 there:
     # the Lyman continuum only becomes opaque to <1% once the Lyman-limit systems
     # pile up, z ~ 4.5.)
     for z in (5.0, 6.5):
@@ -83,7 +83,7 @@ guarded('test_igm_transmission_limits', t_igm_limits)
 
 def t_igm_reference_values():
     """Spot values evaluated by hand from the Inoue+2014 expressions and verified to
-    agree with eazy-py's Inoue14 (max |dT| < 1e-15 over z in 0.3..7, 300-2000 A rest)."""
+    agree with eazy-py's Inoue14 (see test_igm_matches_eazy_reference_values)."""
     from cmsne.igm import igm_transmission, _LAF_TABLE, _DLA_TABLE
     ok = _LAF_TABLE.shape == (39, 5) and _DLA_TABLE.shape == (39, 4)
     # Table 2 first row (Lyman-alpha) and last row (j = 40)
@@ -96,6 +96,38 @@ def t_igm_reference_values():
     ok = ok and abs(T - np.exp(-tau)) < 1e-12
     return ok, f'T={T:.6f} expected {np.exp(-tau):.6f}'
 guarded('test_igm_coefficients_and_hand_value', t_igm_reference_values)
+
+
+# T(z, rest lambda) from eazy-py's Inoue14.full_IGM (eazy/igm.py + data/LAFcoeff.txt,
+# DLAcoeff.txt, master branch fetched 2026-12-14), produced by tests/make_igm_reference.py.
+# The points span every branch: LAF/DLA series regimes, and both continuum components
+# below and above z=1.2/2/4.7 including their sub-ranges.
+IGM_REFERENCE = [
+    (1.0, 1100.0, 0.9656432080795145),
+    (1.0, 800.0, 0.7841371961979411),
+    (2.0, 1150.0, 0.8931883148271251),
+    (2.0, 1000.0, 0.9016371777936161),
+    (2.0, 850.0, 0.6566214235513619),
+    (2.0, 650.0, 0.403284359186076),
+    (3.5, 1180.0, 0.5740463784690988),
+    (3.5, 1050.0, 0.6972354729399973),
+    (3.5, 900.0, 0.4004559846369439),
+    (3.5, 700.0, 0.05402910170447092),
+    (3.5, 550.0, 0.0397925866518024),
+    (5.5, 1200.0, 0.05839063480780261),
+    (5.5, 1000.0, 0.1469339241760506),
+    (5.5, 900.0, 0.025592998465484292),
+    (5.5, 600.0, 1.3722032344307808e-05),
+    (5.5, 300.0, 0.00030559601820190607),
+]
+
+
+def t_igm_vs_eazy_reference():
+    from cmsne.igm import igm_transmission
+    worst = max(abs(float(igm_transmission(z, np.array([lr * (1 + z)]))[0]) - T)
+                for z, lr, T in IGM_REFERENCE)
+    return worst < 1e-6, f'{len(IGM_REFERENCE)} points, max |dT| = {worst:.1e}'
+guarded('test_igm_matches_eazy_reference_values', t_igm_vs_eazy_reference)
 
 
 # ---- generator: normalisation, band attenuation --------------------------------
@@ -204,13 +236,19 @@ guarded('test_rate_density_finite_on_extended_range', t_rate_density)
 
 # ---- defaults identical to HEAD -------------------------------------------------
 def t_defaults_identical():
-    from _equivalence import run_generation, assert_equivalent
-    for src in ('salt3', 'nugent-sn2p'):
-        a = run_generation(src, 120, 3)
-        b = run_generation(src, 120, 3, igm=False)
-        assert_equivalent(a, b)
-    return True, 'salt3 and nugent-sn2p: default == igm=False (features + RNG state)'
-guarded('test_defaults_identical_generator', t_defaults_identical)
+    """Default switches (igm unset, and explicit igm=False) vs the FROZEN pre-plan
+    output at cf79e32 (tests/fixtures/golden_cf79e32.pkl, made by tests/make_golden.py)."""
+    from _equivalence import assert_matches_golden
+    from make_golden import CASES, run_case
+    done = []
+    for name, kind, src, n, seed in CASES:
+        feats, state = run_case(kind, src, n, seed)             # defaults
+        assert_matches_golden(name, feats, state)
+        feats, state = run_case(kind, src, n, seed, igm=False)   # explicit igm=False
+        assert_matches_golden(name, feats, state)
+        done.append(f'{name}({len(feats)})')
+    return True, 'matches cf79e32 golden: ' + ', '.join(done)
+guarded('test_defaults_identical_to_golden_cf79e32', t_defaults_identical)
 
 
 def t_default_z_range():

@@ -8,7 +8,9 @@ Eqs. 25-29 (Lyman series: Eqs. 21-23 and 26-27).
 
 The transcription was cross-checked against the public reference implementation
 in eazy-py (``eazy/igm.py``, class ``Inoue14``, with its ``LAFcoeff.txt`` and
-``DLAcoeff.txt``). The paper itself was not consulted directly.
+``DLAcoeff.txt``): ``tests/test_zrange_igm.py`` compares against stored eazy values
+spanning every branch (script: ``tests/make_igm_reference.py``). The paper itself
+was not consulted directly.
 
 The effect acts in the OBSERVER frame and depends on the source redshift::
 
