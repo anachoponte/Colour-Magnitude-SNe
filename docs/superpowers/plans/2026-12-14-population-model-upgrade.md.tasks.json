@@ -4,19 +4,19 @@
     {
       "id": 1,
       "subject": "Task 1: Measure the z-edge pile-up and the OpSim DB of the e",
-      "status": "pending",
+      "status": "completed",
       "description": "**Goal:** Quantify, per class, how much rate-weighted detected population sits near the current z cap. This produces the before-numbers that justify Task 3 and that Task 10 is compared against.\n\n**Files:**\n- Create: `scripts/diag_z_edge_share.py`\n- Create: `scripts/run_diag_z_edge_bluebear.sh`\n- Output: `docs/figures/population_model/z_edge/z_edge_<class>.json`\n\n**Acceptance Criteria:**\n- [ ] Each of the 10 classes in `results/esstarget_62886623` gets these fields:\n  - `z_cap`\n  - rate-weighted share of detected weight with z > 0.9\u00b7z_cap and with z > 0.75\u00b7z_cap, with a bootstrap 68% interval\n  - weighted z quantiles 0.5 / 0.9 / 0.99 (via `weighted_quantile`)\n  - `n` and ESS in each slice\n- [ ] The JSON records the OpSim DB path read from the run's `manifest.json`.\n- [ ] Runs via sbatch only. The JSONs are copied back into the repo.\n\n**Verify:** `conda run -n cmsne-env python scripts/diag_z_edge_share.py --help` exits 0 locally, and the sbatch job writes 10 JSONs with `share_top10pct` keys.\n\n```json:metadata\n{\"files\": [\"scripts/diag_z_edge_share.py\", \"scripts/run_diag_z_edge_bluebear.sh\"], \"verifyCommand\": \"conda run -n cmsne-env python scripts/diag_z_edge_share.py --help\", \"acceptanceCriteria\": [\"10 JSONs with weighted top-10%/top-25% z-edge shares + bootstrap CI\", \"OpSim DB from manifest recorded\", \"run via sbatch\"], \"modelTier\": \"mechanical\"}\n```"
     },
     {
       "id": 2,
       "subject": "Task 2: Generator speed-ups (vectorised bandflux, cached pea",
-      "status": "pending",
+      "status": "completed",
       "description": "**Goal:** Cut cost per attempt by about 1.8x with output identical to HEAD.\n\n**Files:**\n- Modify: `cmsne/lightcurve.py` (`get_observations`, `get_app_magnitude`)\n- Modify: `cmsne/multicolour.py:213-228` (`generate_one`)\n- Test: `tests/test_cmsne.py`\n\n**Acceptance Criteria:**\n- [ ] For each of salt3 and nugent-sn2p, 200 attempts with seed 1 produce feature dicts equal to HEAD.\n  - NaN-aware equality, with float fields within `rtol=1e-12`.\n  - The same set of detected events, with the same RNG state at the end.\n- [ ] Measured attempts/hr on the local profile (`prof_gen.py` setup, local OpSim v5.3.5) is at least 1.6x HEAD's. Report both numbers.\n\n**Verify:** `conda run -n cmsne-env pytest tests/test_cmsne.py -k \"speedup_equivalence\" -v` \u2192 PASS\n\n```json:metadata\n{\"files\": [\"cmsne/lightcurve.py\", \"cmsne/multicolour.py\", \"tests/test_cmsne.py\"], \"verifyCommand\": \"conda run -n cmsne-env pytest tests/test_cmsne.py -k speedup_equivalence -v\", \"acceptanceCriteria\": [\"feature dicts equal to legacy path rtol 1e-12 for salt3 and nugent-sn2p, same RNG end state\", \"cached amplitude matches set_source_peakabsmag rtol 1e-10\", \">=1.6x attempts/hr measured\"], \"modelTier\": \"standard\"}\n```"
     },
     {
       "id": 3,
       "subject": "Task 3: Detectability-set z range and IGM absorption",
-      "status": "pending",
+      "status": "completed",
       "description": "**Goal:** Sample z over the range in which an event can be detected in *any* LSST band, and attenuate every model with IGM transmission.\n\n**Files:**\n- Modify: `cmsne/supernovae.py` (add `detectable_redshift_range`)\n- Create: `cmsne/igm.py` (`IGMAbsorption`)\n- Modify: `cmsne/multicolour.py` (`generate_one`, `MultiColourGenerator.__init__`)\n- Test: `tests/test_cmsne.py`\n\n**Acceptance Criteria:**\n- [ ] `detectable_redshift_range('nugent-sn2p')` returns about `(0, lssty_min/1000 - 1)`, capped at `z_cap`. salt3's upper limit uses lssty, not lsstr.\n- [ ] `IGMAbsorption` implements Inoue+2014 (LAF + DLA, Lyman series and continuum).\n  - T = 1 at rest \u03bb > 1216 \u00c5.\n  - T < 0.01 at rest 800 \u00c5 for z \u2265 4.\n  - Mean Ly\u03b1-forest transmission at rest 1100 \u00c5, z = 3, is in [0.6, 0.8] (Faucher-Gigu\u00e8re+2008: \u03c4_eff(3) \u2248 0.36).\n- [ ] With `igm=True`, the model peak *absolute* magnitude in rest lsstr equals the requested value (the normalisation is intrinsic).\n- [ ] At z = 3 with nugent-sn2p, the lsstu flux is less than the no-IGM flux, and the lssti flux is equal.\n- [ ] An event at z above the r-coverage limit runs through `generate_one` without raising. Its u/g/r photometry is NaN.\n- [ ] `f_z` (Ia and CC calculators) and `dtau_dmu_dz` are finite and \u2265 0 on a 200-point grid over each class's new range. If the Ia DTD grid ends below the new cap, the Ia range is capped at the grid maximum, and the test asserts that cap.\n- [ ] With defaults (`z_range_mode='rband'`, `igm=False`), output is identical to HEAD (reuse the Task 2 equivalence harness).\n\n**Verify:** `conda run -n cmsne-env pytest tests/test_cmsne.py -k \"detectable_redshift or igm or rate_density_extended\" -v` \u2192 PASS\n\n```json:metadata\n{\"files\": [\"cmsne/supernovae.py\", \"cmsne/igm.py\", \"cmsne/multicolour.py\", \"scripts/run_dual_schema.py\", \"tests/test_cmsne.py\"], \"verifyCommand\": \"conda run -n cmsne-env pytest tests/test_cmsne.py -k \\\"detectable_redshift or igm or rate_density_extended\\\" -v\", \"acceptanceCriteria\": [\"detectable range uses reddest band\", \"Inoue14 IGM: T=1 redward of Lya, <0.01 at 800A z>=4, 0.6-0.8 at 1100A z=3\", \"normalisation intrinsic under IGM\", \"uncovered bands NaN not error\", \"f_z and dtau finite >=0 on new range\", \"defaults identical to HEAD\"], \"modelTier\": \"standard\"}\n```",
       "blockedBy": [
         2
@@ -108,5 +108,5 @@
       ]
     }
   ],
-  "lastUpdated": "2026-12-14T12:18:48.389505"
+  "lastUpdated": "2026-12-14T16:44:13.226873"
 }

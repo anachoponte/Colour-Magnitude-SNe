@@ -45,7 +45,9 @@
 - The vectorised bandflux and cached peakabsmag speed-ups are approved ("your suggestions are good").
 - Extending IIn with a blackbody, with and without UV suppression, is the user's suggestion and is in scope.
 
-**Deferred decisions (asked at the start of Task 4/5/6; not answered by anything above):**
+**Deferred decisions — ANSWERED by the user on 14 Dec 2026:** DECIDE-1 = A (V19 fast-decliner subset); DECIDE-2 = A (DES Vincenzi+2021 host prior); DECIDE-3 = A (keep cmsne M, σ; templates ∝ subtype fraction); DECIDE-4 = the user's paper (Ponte Pérez+2025, arXiv:2504.14433), which uses the Yan+2018 suppression model; DECIDE-5 = A (no lens dust, stated as a limitation). The original option text follows for reference.
+
+**Deferred decisions (original text):**
 - **DECIDE-1 — II-L templates.**
   - Why it is open: V19 has no II-L class, and skysurvey merges IIL into SN II, which would collapse lensed_sn2l into sn2p and conflict with "keep all six targets".
   - Option A (recommended): a V19 SN II fast-decliner subset (selection rule to be defined in Task 5 from the template light curves, e.g. a decline rate over 50 days above a threshold), with Nugent sn2l as the variant.
