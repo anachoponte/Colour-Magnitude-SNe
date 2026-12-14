@@ -26,7 +26,7 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _ROOT)
 
 from cmsne.lsst import contaminant_info
-from cmsne.supernovae import redshift_limits
+from cmsne.supernovae import redshift_limits, detectable_redshift_range
 from cmsne.trajectory import DualSchemaGenerator
 from cmsne.multicolour import rate_weight
 from cmsne.importance_sampling import generate_with_boosting
@@ -53,10 +53,31 @@ def _git_commit():
         return 'unknown'
 
 
-def run_class(cls, n, seed, min_detections=5, pilot_frac=0.85):
+def class_z_range(source, z_range_mode='rband', z_cap=None):
+    """Redshift sampling range for one class.
+
+    ``'rband'``: where the template covers observed r (the historical range).
+    ``'detectable'``: where the event is detectable in any LSST band
+    (:func:`cmsne.supernovae.detectable_redshift_range`), optionally capped by
+    ``z_cap``. The SN Ia rate comes from an interpolated DTD grid, so the Ia range
+    is also capped at that grid's maximum redshift.
+    """
+    if z_range_mode == 'rband':
+        return redshift_limits(source, 'lsstr', 'lsstr')
+    if z_range_mode != 'detectable':
+        raise ValueError(f'unknown z_range_mode {z_range_mode!r}')
+    if source == 'salt3':
+        from cmsne.sn_rates import rate_grid
+        grid_max = float(np.max(rate_grid()[0]))
+        z_cap = grid_max if z_cap is None else min(float(z_cap), grid_max)
+    return detectable_redshift_range(source, z_cap=z_cap)
+
+
+def run_class(cls, n, seed, min_detections=5, pilot_frac=0.85,
+              z_range_mode='rband', z_cap=None, igm=False):
     np.random.seed(seed)
-    z_range = redshift_limits(cls['source'], 'lsstr', 'lsstr')
-    gen = DualSchemaGenerator(cls['source'], min_detections=min_detections)
+    z_range = class_z_range(cls['source'], z_range_mode, z_cap)
+    gen = DualSchemaGenerator(cls['source'], min_detections=min_detections, igm=igm)
     pop, boost_info = generate_with_boosting(
         gen, n, cls['kind'], z_range, cls['am'], cls['sd'],
         rate_weight_fn=lambda z, mu: rate_weight(
@@ -78,6 +99,11 @@ def main():
                     help='minimum detected visits (SNR > 5) required for event detection (default: 5, Ponte Perez et al. 2025)')
     ap.add_argument('--out', default=None)
     ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--z-range-mode', choices=['rband', 'detectable'], default='rband',
+                    help="redshift sampling range: 'rband' = template covers observed r (default); "
+                         "'detectable' = detectable in any LSST band")
+    ap.add_argument('--z-cap', type=float, default=None, help='upper bound on the sampled redshift')
+    ap.add_argument('--igm', action='store_true', help='apply Inoue+2014 IGM absorption')
     ap.add_argument('--no-boost', action='store_true', help='disable sparse-corner boosting (pilot_frac=1.0)')
     args = ap.parse_args()
 
@@ -91,6 +117,7 @@ def main():
                    'host': platform.node(), 'python': platform.python_version(),
                    'opsim_db': os.environ.get('CMSNE_OPSIM_DB', '(config default)'),
                    'n_per_class': args.n, 'min_detections': args.min_detections,
+                   'z_range_mode': args.z_range_mode, 'z_cap': args.z_cap, 'igm': args.igm,
                    'classes': [c['name'] for c in CLASSES]},
                   open(os.path.join(out, 'manifest.json'), 'w'), indent=2)
     print(f'output dir : {out}\ncommit     : {_git_commit()}\nmin det    : {args.min_detections}\n', flush=True)
@@ -103,7 +130,9 @@ def main():
         try:
             pop, zr, boost_info = run_class(cls, args.n, args.seed + i,
                                             min_detections=args.min_detections,
-                                            pilot_frac=1.0 if args.no_boost else 0.85)
+                                            pilot_frac=1.0 if args.no_boost else 0.85,
+                                            z_range_mode=args.z_range_mode, z_cap=args.z_cap,
+                                            igm=args.igm)
         except Exception as e:
             print(f'  FAILED {cls["name"]}: {e!r}', flush=True)
             continue

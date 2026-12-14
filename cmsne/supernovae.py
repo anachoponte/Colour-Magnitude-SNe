@@ -84,6 +84,39 @@ def redshift_limits(source, *bands):
     return z_min, z_max
 
 
+def detectable_redshift_range(source, bands=('lsstu', 'lsstg', 'lsstr', 'lssti', 'lsstz', 'lssty'),
+                              z_cap=None):
+    """Redshift range over which ``source`` can be detected in ANY of ``bands``.
+
+    :func:`redshift_limits` stops where the template stops covering one band, which
+    for observed r is a template artefact rather than a detectability limit: the
+    redder bands stay covered to higher redshift. A band is usable while the
+    source's blue edge, redshifted, is still at or blueward of the band's blue
+    edge, so the band that survives longest (the reddest, with the largest
+    ``minwave``) sets the upper limit.
+
+    ``z_min`` is 0 unless the source's red edge sits blueward of every band at
+    z = 0 (then it is the redshift that brings the red edge to the bluest band).
+
+    :param source: sncosmo source name, Source, or Model
+    :param bands: sncosmo bandpass names, any one of which may detect the event
+    :param z_cap: optional upper bound applied to the result
+    :return: ``(z_min, z_max)`` as floats
+    """
+    if isinstance(source, str):
+        src = sncosmo.get_source(source)
+    elif hasattr(source, 'source'):
+        src = source.source
+    else:
+        src = source
+    band_mins = [sncosmo.get_bandpass(b).minwave() for b in bands]
+    z_max = max(band_mins) / src.minwave() - 1.0
+    z_min = max(0.0, min(band_mins) / src.maxwave() - 1.0)
+    if z_cap is not None:
+        z_max = min(z_max, float(z_cap))
+    return float(z_min), float(z_max)
+
+
 class Supernovae:
     """Lensed SN Ia population sampled through real LSST cadence realisations.
 

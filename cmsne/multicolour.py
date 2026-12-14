@@ -194,11 +194,15 @@ class MultiColourGenerator:
         core-collapse template such as ``'nugent-sn2p'``).
     :param min_detections: minimum detected visits required (default 5, matching
         Ponte Pérez et al. 2025).
+    :param igm: if True, attenuate every event by Inoue+2014 intergalactic-medium
+        absorption (:class:`cmsne.igm.IGMAbsorption`). The peak-magnitude
+        normalisation stays intrinsic: the effect is added after it.
     """
 
-    def __init__(self, source='salt3', min_detections=5):
+    def __init__(self, source='salt3', min_detections=5, igm=False):
         self.source = source
         self.min_detections = min_detections
+        self.igm = igm
         self.is_ia = (source == 'salt3')
 
     _PEAK0_CACHE = {}
@@ -224,6 +228,15 @@ class MultiColourGenerator:
                 src.peakmag('lsstr', 'ab'), float(src.parameters[0]))
         m = lensed_abs + _WMAP9.distmod(z).value
         model.set(amplitude=peak0[1] * 10. ** (0.4 * (peak0[0] - m)))
+
+    def _attach_igm(self, model, z):
+        """Add Inoue+2014 IGM absorption to ``model`` (observer frame) if enabled.
+        Called AFTER the peak-magnitude normalisation so that stays intrinsic."""
+        if not self.igm:
+            return
+        from .igm import IGMAbsorption
+        model.add_effect(IGMAbsorption(), 'igm', 'obs')
+        model.set(igmz=z)
 
     def generate_one(self, z, abs_mag, magnification, times, ra, dec,
                      mjd_high=None, evolution_days=15.0, window=5.0,
@@ -254,6 +267,7 @@ class MultiColourGenerator:
                 model.set_source_peakabsmag(lensed_abs, 'lsstr', 'ab')
         except Exception:
             return None
+        self._attach_igm(model, z)
 
         gen = initialise_opsim_summary([ra], [dec], verbose=verbose)
         lc = get_observations(Transient(model, times), gen, model, time_delay_=0.0,

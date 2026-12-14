@@ -207,8 +207,8 @@ class TrajectoryGenerator(MultiColourGenerator):
     only the per-event feature extraction differs.
     """
 
-    def __init__(self, source='salt3', grid=TRAJECTORY_GRID, min_detections=5):
-        super().__init__(source, min_detections=min_detections)
+    def __init__(self, source='salt3', grid=TRAJECTORY_GRID, min_detections=5, igm=False):
+        super().__init__(source, min_detections=min_detections, igm=igm)
         self.grid = grid
 
     def _event_features(self, lc, evolution_days, window, min_detections=5):
@@ -249,8 +249,8 @@ class DualSchemaGenerator(MultiColourGenerator):
     only the per-event feature extraction differs.
     """
 
-    def __init__(self, source='salt3', grid=TRAJECTORY_GRID, min_detections=5):
-        super().__init__(source, min_detections=min_detections)
+    def __init__(self, source='salt3', grid=TRAJECTORY_GRID, min_detections=5, igm=False):
+        super().__init__(source, min_detections=min_detections, igm=igm)
         self.grid = grid
 
     def _event_features(self, lc, evolution_days, window, min_detections=5):
