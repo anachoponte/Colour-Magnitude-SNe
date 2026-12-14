@@ -107,6 +107,59 @@ def t_manifest():
     return ok, f"{m['preset']} {m['sncosmo_version']} {m['opsim_db']}"
 guarded('test_preset_manifest_fields', t_manifest)
 
+def t_validation():
+    bad = {
+        'host_dust typo': ['--host-dust', 'r14_typo'],
+        'template_set': None,
+        'iin_model nugent': ['--template-set', 'nugent', '--iin-model', 'v19'],
+        'z_cap 0': ['--z-cap', '0'],
+        'z_cap neg': ['--z-cap', '-1'],
+        'mu_tilt neg': ['--mu-tilt', '-0.5'],
+    }
+    ok, det = True, []
+    for label, argv in bad.items():
+        if argv is None:
+            continue
+        try:
+            cfg(*argv); ok = False; det.append(f'{label}: no error')
+        except ValueError:
+            pass
+    # values argparse cannot reject: set directly on a namespace
+    import argparse
+    for label, kw in (('template_set', dict(template_set='v20')), ('iin_model', dict(iin_model='xx')),
+                      ('z_range_mode', dict(z_range_mode='foo'))):
+        ns = rds.build_parser().parse_args([])
+        for k, v in kw.items():
+            setattr(ns, k, v)
+        try:
+            rds.resolve_config(ns); ok = False; det.append(f'{label}: no error')
+        except ValueError:
+            pass
+    for p in rds.PRESETS:                       # every preset and a tilted one stay valid
+        cfg('--preset', p)
+    cfg('--preset', 'v19_base', '--mu-tilt', '1', '--z-cap', '3', '--host-dust', 'none')
+    return ok, '; '.join(det) or 'invalid values raise ValueError; all presets valid'
+guarded('test_resolve_config_validates', t_validation)
+
+def t_failed_classes_exit():
+    import tempfile
+    orig = rds.run_class
+    def boom(*a, **k):
+        raise RuntimeError('boom')
+    rds.run_class = boom
+    old_argv = sys.argv
+    sys.argv = ['x', '--n', '10', '--class-index', '0', '--out', tempfile.mkdtemp()]
+    code = None
+    try:
+        try:
+            rds.main()
+        except SystemExit as e:
+            code = e.code
+    finally:
+        rds.run_class = orig; sys.argv = old_argv
+    return (code not in (None, 0)), f'exit code {code}'
+guarded('test_main_exits_nonzero_on_failed_class', t_failed_classes_exit)
+
 print(f'\n{len(PASS)} passed, {len(FAIL)} failed')
 if FAIL:
     print('FAILED:', FAIL)

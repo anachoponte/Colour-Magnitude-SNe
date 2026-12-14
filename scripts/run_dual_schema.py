@@ -70,6 +70,11 @@ DEFAULTS = dict(template_set='nugent', z_range_mode='rband', z_cap=None, igm=Fal
                 host_dust=None, iin_model='bb', mu_tilt=0.0)
 
 
+TEMPLATE_SETS = ('nugent', 'v19', 'v19_raw')
+IIN_MODELS = ('v19', 'bb', 'bb_supp')
+Z_RANGE_MODES = ('rband', 'detectable')
+
+
 def resolve_config(args):
     """Resolved physics configuration: DEFAULTS, then the preset, then explicit flags.
 
@@ -84,7 +89,30 @@ def resolve_config(args):
             cfg[k] = v
     if isinstance(cfg['host_dust'], str) and cfg['host_dust'].lower() == 'none':
         cfg['host_dust'] = None
+    _validate_config(cfg)
     return cfg
+
+
+def _validate_config(cfg):
+    """Raise ValueError for any invalid resolved value, before any generation starts
+    (main() otherwise swallows per-class exceptions, so a typo would silently skip classes)."""
+    from cmsne.dust import HOST_DUST_PRIORS
+    if cfg['host_dust'] is not None and cfg['host_dust'] not in HOST_DUST_PRIORS:
+        raise ValueError('unknown host_dust %r; choose from %s or none'
+                         % (cfg['host_dust'], sorted(HOST_DUST_PRIORS)))
+    if cfg['template_set'] not in TEMPLATE_SETS:
+        raise ValueError('unknown template_set %r; choose from %s' % (cfg['template_set'], TEMPLATE_SETS))
+    if cfg['iin_model'] not in IIN_MODELS:
+        raise ValueError('unknown iin_model %r; choose from %s' % (cfg['iin_model'], IIN_MODELS))
+    if cfg['template_set'] == 'nugent' and cfg['iin_model'] != 'bb':
+        raise ValueError("iin_model %r needs a V19 template_set; with template_set 'nugent' "
+                         "it must be 'bb'" % (cfg['iin_model'],))
+    if cfg['z_range_mode'] not in Z_RANGE_MODES:
+        raise ValueError('unknown z_range_mode %r; choose from %s' % (cfg['z_range_mode'], Z_RANGE_MODES))
+    if cfg['z_cap'] is not None and not cfg['z_cap'] > 0:
+        raise ValueError('z_cap must be > 0, got %r' % (cfg['z_cap'],))
+    if not cfg['mu_tilt'] >= 0:
+        raise ValueError('mu_tilt must be >= 0, got %r' % (cfg['mu_tilt'],))
 
 
 def build_manifest(args, stamp):
@@ -211,6 +239,7 @@ def main():
           f'preset     : {args.preset}\nconfig     : {config}\n', flush=True)
 
     run_start = time.time()
+    failed = []
     for i in which:
         cls = CLASSES[i]
         t0 = time.time()
@@ -226,6 +255,7 @@ def main():
                                             mu_tilt=config['mu_tilt'])
         except Exception as e:
             print(f'  FAILED {cls["name"]}: {e!r}', flush=True)
+            failed.append((cls['name'], repr(e)))
             continue
         with open(os.path.join(out, f'{cls["name"]}.pkl'), 'wb') as f:
             pickle.dump({'class': cls['name'], 'rate': cls['rate'], 'z_range': zr,
@@ -240,6 +270,11 @@ def main():
         print(f'  kept {row["kept"]}/{args.n}  annual_rate={tot_rate:.4e}/yr  [{row["minutes"]:.1f} min]', flush=True)
 
     print(f'\ntotal {(time.time() - run_start) / 3600:.2f} h  ->  {out}', flush=True)
+    if failed:
+        print(f'\n!!! {len(failed)} CLASS(ES) FAILED:', flush=True)
+        for name, err in failed:
+            print(f'!!!   {name}: {err}', flush=True)
+        sys.exit(1)
 
 
 if __name__ == '__main__':
