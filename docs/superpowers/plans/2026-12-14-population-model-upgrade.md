@@ -45,7 +45,7 @@
 - The vectorised bandflux and cached peakabsmag speed-ups are approved ("your suggestions are good").
 - Extending IIn with a blackbody, with and without UV suppression, is the user's suggestion and is in scope.
 
-**Deferred decisions — ANSWERED by the user on 14 Dec 2026:** DECIDE-1 = A (V19 fast-decliner subset); DECIDE-2 = A (DES Vincenzi+2021 host prior); DECIDE-3 = A (keep cmsne M, σ; templates ∝ subtype fraction); DECIDE-4 = the user's paper (Ponte Pérez+2025, arXiv:2504.14433), which uses the Yan+2018 suppression model; DECIDE-5 = A (no lens dust, stated as a limitation). The original option text follows for reference.
+**Deferred decisions — ANSWERED by the user on 14 Dec 2026:** DECIDE-1 = A (V19 fast-decliner subset); DECIDE-2 = REVISED: Vincenzi+2021 §6.2 shows the DES baseline uses raw host-extincted V19 with no added dust; the user chose `-corr` V19 + the R14 host prior (A_V: exp τ=1.7 + N(0, 0.6), R_V=3.1, median 0.49; the mixing weight is fitted to that median and flagged as derived). Raw V19 with no dust (the DES baseline) becomes the `v19_raw` systematics preset; DECIDE-3 = A (keep cmsne M, σ; templates ∝ subtype fraction); DECIDE-4 = the user's paper (Ponte Pérez+2025, arXiv:2504.14433), which uses the Yan+2018 suppression model; DECIDE-5 = A (no lens dust, stated as a limitation). The original option text follows for reference.
 
 **Deferred decisions (original text):**
 - **DECIDE-1 — II-L templates.**
@@ -260,7 +260,7 @@
 
 **Acceptance Criteria:**
 - [ ] DECIDE-1 and DECIDE-3 have been asked and answered.
-- [ ] `TemplateLibrary('v19')` is built from sncosmo registry metadata (`from sncosmo.models import _SOURCES; _SOURCES.get_loaders_metadata()`), taking `-corr` only. It reports these counts: II 23, IIb 12, Ib 12, Ic 7, Ic-BL 6, IIn 6.
+- [ ] `TemplateLibrary('v19')` is built from sncosmo registry metadata (`from sncosmo.models import _SOURCES; _SOURCES.get_loaders_metadata()`), taking `-corr` by default, with a `raw` option that takes the non-corrected templates for the `v19_raw` preset. It reports these counts: II 23, IIb 12, Ib 12, Ic 7, Ic-BL 6, IIn 6.
 - [ ] Mapping:
   - `sn1bc` → {IIb, Ib, Ic, Ic-BL}
   - `sn2p` → II (minus the fast-decliner subset if DECIDE-1 is A)
@@ -345,6 +345,7 @@
   | `v19_base` | v19 | detectable | on | DECIDE-2 | `bb` |
   | `v19_base_supp` | v19 | detectable | on | DECIDE-2 | `bb_supp` |
   | `v19_iin` | v19 | detectable | on | DECIDE-2 | `v19` |
+  | `v19_raw` | v19 raw (not `-corr`) | detectable | on | off | `bb` |
 
 - [ ] Individual flags override the preset.
 - [ ] The manifest records the resolved config, the git commit, the OpSim DB and the sncosmo version.
