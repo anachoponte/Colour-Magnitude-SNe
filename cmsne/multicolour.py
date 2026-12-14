@@ -197,12 +197,23 @@ class MultiColourGenerator:
     :param igm: if True, attenuate every event by Inoue+2014 intergalactic-medium
         absorption (:class:`cmsne.igm.IGMAbsorption`). The peak-magnitude
         normalisation stays intrinsic: the effect is added after it.
+    :param host_dust: name of a prior in :data:`cmsne.dust.HOST_DUST_PRIORS` (or None,
+        the default: no host dust, and no extra RNG draws). If set, every non-Ia event
+        draws a host E(B-V) from it (the LAST per-attempt draw, after all existing
+        latents), applies rest-frame CCM89 dust after the peak normalisation, and records
+        ``host_ebv``. SN Ia never get host dust (SALT3's colour term already carries it).
     """
 
-    def __init__(self, source='salt3', min_detections=5, igm=False):
+    def __init__(self, source='salt3', min_detections=5, igm=False, host_dust=None):
         self.source = source
         self.min_detections = min_detections
         self.igm = igm
+        if host_dust is not None:
+            from .dust import HOST_DUST_PRIORS
+            if host_dust not in HOST_DUST_PRIORS:
+                raise ValueError('unknown host-dust prior %r; known: %s'
+                                 % (host_dust, sorted(HOST_DUST_PRIORS)))
+        self.host_dust = host_dust
         self.is_ia = (source == 'salt3')
 
     _PEAK0_CACHE = {}
@@ -229,6 +240,14 @@ class MultiColourGenerator:
         m = lensed_abs + _WMAP9.distmod(z).value
         model.set(amplitude=peak0[1] * 10. ** (0.4 * (peak0[0] - m)))
 
+    def _attach_host_dust(self, model, ebv):
+        """Add rest-frame CCM89 host dust (before the IGM effect) unless this is an Ia or
+        dust is off. Called AFTER the peak-magnitude normalisation so that stays intrinsic."""
+        if self.host_dust is None or self.is_ia or ebv is None:
+            return
+        from .dust import HOST_DUST_PRIORS, add_host_dust
+        add_host_dust(model, ebv, HOST_DUST_PRIORS[self.host_dust]['r_v'])
+
     def _attach_igm(self, model, z):
         """Add Inoue+2014 IGM absorption to ``model`` (observer frame) if enabled.
         Called AFTER the peak-magnitude normalisation so that stays intrinsic."""
@@ -250,12 +269,18 @@ class MultiColourGenerator:
             mjd_high = survey_dates[3]
 
         model = sncosmo.Model(source=self.source)
+        host_ebv = None
         if self.is_ia:
             x1 = skewnorm.rvs(-8.24, 1.23, 1.67)
             c = skewnorm.rvs(2.48, -0.089, 0.12)
             model.set(z=z, x1=x1, c=c)
         else:
             model.set(z=z)
+            if self.host_dust is not None:
+                # Last per-attempt draw (after generate_many's latents); nothing is
+                # drawn when dust is off, so the legacy RNG stream is unchanged.
+                from .dust import draw_host_ebv
+                host_ebv = draw_host_ebv(self.host_dust)
 
         lensed_abs = abs_mag - 2.5 * np.log10(magnification)
         try:
@@ -267,6 +292,7 @@ class MultiColourGenerator:
                 model.set_source_peakabsmag(lensed_abs, 'lsstr', 'ab')
         except Exception:
             return None
+        self._attach_host_dust(model, host_ebv)
         self._attach_igm(model, z)
 
         gen = initialise_opsim_summary([ra], [dec], verbose=verbose)
@@ -281,6 +307,8 @@ class MultiColourGenerator:
             return None
         feat['z'] = z
         feat['magnification'] = magnification
+        if host_ebv is not None:
+            feat['host_ebv'] = host_ebv
         return feat
 
     def _event_features(self, lc, evolution_days, window, min_detections=5):

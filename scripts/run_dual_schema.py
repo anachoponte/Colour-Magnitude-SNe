@@ -74,10 +74,11 @@ def class_z_range(source, z_range_mode='rband', z_cap=None):
 
 
 def run_class(cls, n, seed, min_detections=5, pilot_frac=0.85,
-              z_range_mode='rband', z_cap=None, igm=False):
+              z_range_mode='rband', z_cap=None, igm=False, host_dust=None):
     np.random.seed(seed)
     z_range = class_z_range(cls['source'], z_range_mode, z_cap)
-    gen = DualSchemaGenerator(cls['source'], min_detections=min_detections, igm=igm)
+    gen = DualSchemaGenerator(cls['source'], min_detections=min_detections, igm=igm,
+                             host_dust=host_dust)
     pop, boost_info = generate_with_boosting(
         gen, n, cls['kind'], z_range, cls['am'], cls['sd'],
         rate_weight_fn=lambda z, mu: rate_weight(
@@ -104,6 +105,9 @@ def main():
                          "'detectable' = detectable in any LSST band")
     ap.add_argument('--z-cap', type=float, default=None, help='upper bound on the sampled redshift')
     ap.add_argument('--igm', action='store_true', help='apply Inoue+2014 IGM absorption')
+    ap.add_argument('--host-dust', default=None, metavar='PRIOR',
+                    help='host-galaxy dust prior for core-collapse events, a key of '
+                         'cmsne.dust.HOST_DUST_PRIORS (default: none)')
     ap.add_argument('--no-boost', action='store_true', help='disable sparse-corner boosting (pilot_frac=1.0)')
     args = ap.parse_args()
 
@@ -118,6 +122,7 @@ def main():
                    'opsim_db': os.environ.get('CMSNE_OPSIM_DB', '(config default)'),
                    'n_per_class': args.n, 'min_detections': args.min_detections,
                    'z_range_mode': args.z_range_mode, 'z_cap': args.z_cap, 'igm': args.igm,
+                   'host_dust': args.host_dust,
                    'classes': [c['name'] for c in CLASSES]},
                   open(os.path.join(out, 'manifest.json'), 'w'), indent=2)
     print(f'output dir : {out}\ncommit     : {_git_commit()}\nmin det    : {args.min_detections}\n', flush=True)
@@ -132,7 +137,7 @@ def main():
                                             min_detections=args.min_detections,
                                             pilot_frac=1.0 if args.no_boost else 0.85,
                                             z_range_mode=args.z_range_mode, z_cap=args.z_cap,
-                                            igm=args.igm)
+                                            igm=args.igm, host_dust=args.host_dust)
         except Exception as e:
             print(f'  FAILED {cls["name"]}: {e!r}', flush=True)
             continue
