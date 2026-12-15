@@ -50,7 +50,8 @@ def _git_commit():
         return subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=_ROOT,
                                        stderr=subprocess.DEVNULL).decode().strip()
     except Exception:
-        return 'unknown'
+        # No .git (e.g. code rsynced to a cluster): CMSNE_GIT_COMMIT carries the local sha.
+        return os.environ.get('CMSNE_GIT_COMMIT', 'unknown')
 
 
 # Named configurations. Each preset fixes every overridable physics flag; an explicit flag
