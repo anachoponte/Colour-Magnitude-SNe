@@ -150,15 +150,44 @@ def t_failed_classes_exit():
     old_argv = sys.argv
     sys.argv = ['x', '--n', '10', '--class-index', '0', '--out', tempfile.mkdtemp()]
     code = None
+    import io, contextlib
+    buf = io.StringIO()
     try:
         try:
-            rds.main()
+            with contextlib.redirect_stdout(buf):
+                rds.main()
         except SystemExit as e:
             code = e.code
     finally:
         rds.run_class = orig; sys.argv = old_argv
-    return (code not in (None, 0)), f'exit code {code}'
+    out = buf.getvalue()
+    has_tb = 'Traceback (most recent call last)' in out and 'RuntimeError: boom' in out
+    return (code not in (None, 0)) and has_tb, f'exit code {code}, traceback printed: {has_tb}'
 guarded('test_main_exits_nonzero_on_failed_class', t_failed_classes_exit)
+
+def t_cap_rule_weighted():
+    import numpy as np
+    import smoke_presets as sp
+    name = rds.CLASSES[0]['name']
+    rng = np.random.RandomState(0)
+    # 995 light events at z<1 plus 5 events at z=3.4 carrying half the rate: a cap of 3.0 fails the
+    # 1% tolerance although only 0.5% of the EVENTS lie above it (an unweighted rule would accept it)
+    z = np.concatenate([rng.uniform(0.1, 0.9, 995), np.full(5, 3.4)])
+    w = np.concatenate([np.full(995, 1.0), np.full(5, 995.0 / 5)])
+    row = dict(cls=name, preset='v19_base', mu_tilt=0.0, max_z=float(z.max()), z_range=[0.0, 3.54],
+               ess=50.0, n_attempted=2000, attempted_z=list(z), detected_z=list(z), detected_w=list(w))
+    tilt = dict(row, mu_tilt=1.0, detected_z=list(z[:995]), detected_w=list(w[:995]), max_z=0.9)
+    cap = sp.propose_caps([row, tilt])[name]
+    sh = sp.share_above(z, w, 3.0)
+    ok = (abs(sh - 0.5) < 1e-9 and cap['proposed_cap'] == 3.54 and cap['tolerance'] == 0.01
+          and cap['n_sources'] == 2 and 'v19_base@a=1' in cap['weighted_q99_z']
+          and cap['weighted_q99_z_max_over_sources'] > 3.0)
+    # light tail only: a small cap passes, and the support check flags a cap below the unweighted max
+    w2 = np.concatenate([np.full(995, 1.0), np.full(5, 1e-4)])
+    c2 = sp.propose_caps([dict(row, detected_w=list(w2))])[name]
+    ok = ok and c2['proposed_cap'] == 1.0 and c2['support_check']['cap_below_max_detected_z'] is True
+    return ok, f'share above 3.0 = {sh:.3f}; caps {cap["proposed_cap"]}, {c2["proposed_cap"]}'
+guarded('test_cap_rule_is_rate_weighted', t_cap_rule_weighted)
 
 print(f'\n{len(PASS)} passed, {len(FAIL)} failed')
 if FAIL:

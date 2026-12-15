@@ -19,7 +19,7 @@ three productions are directly comparable.
     python scripts/run_dual_schema.py --n 100000              # all classes, serial
     python scripts/run_dual_schema.py --class-index 0 --n 100000 --out results/dual
 """
-import argparse, json, os, pickle, platform, subprocess, sys, time
+import argparse, json, os, pickle, platform, subprocess, sys, time, traceback
 import numpy as np
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -255,7 +255,8 @@ def main():
                                             mu_tilt=config['mu_tilt'])
         except Exception as e:
             print(f'  FAILED {cls["name"]}: {e!r}', flush=True)
-            failed.append((cls['name'], repr(e)))
+            failed.append((cls['name'], repr(e), traceback.format_exc()))
+            print(failed[-1][2], flush=True)
             continue
         with open(os.path.join(out, f'{cls["name"]}.pkl'), 'wb') as f:
             pickle.dump({'class': cls['name'], 'rate': cls['rate'], 'z_range': zr,
@@ -272,7 +273,7 @@ def main():
     print(f'\ntotal {(time.time() - run_start) / 3600:.2f} h  ->  {out}', flush=True)
     if failed:
         print(f'\n!!! {len(failed)} CLASS(ES) FAILED:', flush=True)
-        for name, err in failed:
+        for name, err, _tb in failed:
             print(f'!!!   {name}: {err}', flush=True)
         sys.exit(1)
 

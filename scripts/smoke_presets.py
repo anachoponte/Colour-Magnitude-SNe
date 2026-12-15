@@ -7,7 +7,7 @@ generator) and compares each lensed class's rate with the alpha=0 run.
 
     CMSNE_OPSIM_DB=... python scripts/smoke_presets.py --n 2000 --out docs/figures/population_model/smoke/
 """
-import argparse, json, os, sys, time
+import argparse, json, os, sys, time, traceback
 import numpy as np
 from multiprocessing import Pool
 
@@ -17,6 +17,9 @@ sys.path.insert(0, os.path.join(_ROOT, 'scripts'))
 import run_dual_schema as rds
 
 ROUND_CAPS = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0]
+#: A z_cap is acceptable only if the rate-weighted share of the detected rate above it is below this
+#: (in every source: each detectable preset at mu_tilt=0, plus the mu-tilted run for lensed classes).
+CAP_TOLERANCE = 0.01
 
 
 def _job(spec):
@@ -42,6 +45,7 @@ def _job(spec):
                                     mu_tilt=cfg['mu_tilt'])
     except Exception as e:
         row['error'] = repr(e)
+        row['traceback'] = traceback.format_exc()
         return row
     finally:
         DualSchemaGenerator.generate_one = orig
@@ -49,6 +53,7 @@ def _job(spec):
     z = np.array([e['z'] for e in pop], dtype=float)
     az = np.array(attempted_z)
     boost_fired = bool(bi.get('n_boost', 0) > 0)
+    row.update(detected_w=[float(x) for x in w])
     row.update(n_attempted=int(bi['total_attempted']), n_detected=len(pop),
                rate=float(w.sum()), ess=float(effective_sample_size(w)) if len(w) else 0.0,
                rate_sigma=float(np.sqrt(np.sum(w ** 2))),
@@ -60,39 +65,74 @@ def _job(spec):
     return row
 
 
+def share_above(z, w, cap):
+    """Rate-weighted share of the detected rate at z > cap (cmsne.importance_sampling helper)."""
+    from cmsne.importance_sampling import weighted_composition
+    if len(z) == 0:
+        return None
+    return weighted_composition(np.asarray(z) > cap, w).get('True', 0.0)
+
+
 def propose_caps(rows):
+    """Advisory per-class z_cap, from the RATE-WEIGHTED detected redshift distribution.
+
+    Sources per class: every detectable preset at mu_tilt=0, plus (lensed classes) the mu-tilted
+    run. A candidate cap is acceptable only if, in every source, the weighted share of the
+    detected rate above it is < CAP_TOLERANCE. The proposal is the smallest acceptable round
+    value, never above the uncapped detectable limit. The unweighted max detected z (support) is
+    reported and flagged only: with ESS of ~2-30 it is a noisy extreme, not a criterion."""
+    from cmsne.importance_sampling import weighted_quantile
     out = {}
     for c in rds.CLASSES:
-        rs = [r for r in rows if r['cls'] == c['name'] and r.get('mu_tilt', 0) == 0 and r.get('max_z') is not None
+        rs = [r for r in rows if r['cls'] == c['name'] and r.get('max_z') is not None
               and r['preset'] != 'legacy']
         if not rs:
             continue
-        mz = max(r['max_z'] for r in rs)
         unc = max(r['z_range'][1] for r in rs)
-        need = 1.5 * mz
-        cap = next((v for v in ROUND_CAPS if v >= need), None)
-        cap = unc if cap is None else min(cap, unc)
-        n_att = sum(int(np.sum(np.array(r['attempted_z']) > cap)) for r in rs)
-        n_det = sum(int(np.sum(np.array(r['detected_z']) > cap)) for r in rs)
-        out[c['name']] = dict(max_detected_z=mz, uncapped_limit=unc, proposed_cap=cap,
-                              attempts_above_cap=n_att, detected_above_cap=n_det,
-                              total_attempts=sum(r['n_attempted'] for r in rs),
-                              flag_gt_0p9_cap=bool(mz > 0.9 * cap))
+        cands = [v for v in ROUND_CAPS if v < unc] + [unc]
+        table = []
+        for cap in cands:
+            shares = [share_above(r['detected_z'], r['detected_w'], cap) for r in rs]
+            table.append(dict(cap=cap, max_weighted_share_above=max(shares),
+                              per_source={('%s@a=%g' % (r['preset'], r['mu_tilt'])): sh
+                                          for r, sh in zip(rs, shares)}))
+        ok = [t['cap'] for t in table if t['max_weighted_share_above'] < CAP_TOLERANCE]
+        cap = ok[0] if ok else unc
+        mz = max(r['max_z'] for r in rs)
+        q99 = {('%s@a=%g' % (r['preset'], r['mu_tilt'])): float(weighted_quantile(r['detected_z'], r['detected_w'], 0.99))
+               for r in rs}
+        out[c['name']] = dict(
+            proposed_cap=cap, tolerance=CAP_TOLERANCE, uncapped_limit=unc,
+            weighted_q99_z_max_over_sources=max(q99.values()), weighted_q99_z=q99,
+            candidate_table=table,
+            support_check=dict(max_detected_z_unweighted=mz, cap_below_max_detected_z=bool(cap < mz),
+                               min_ess=min(r['ess'] for r in rs)),
+            attempts_above_cap=sum(int(np.sum(np.array(r['attempted_z']) > cap)) for r in rs),
+            total_attempts=sum(r['n_attempted'] for r in rs),
+            detected_above_cap=sum(int(np.sum(np.array(r['detected_z']) > cap)) for r in rs),
+            n_sources=len(rs))
     return out
 
 
 def prefetch_templates():
     """Load every template of every preset serially before the pool starts, so parallel
-    workers never race on sncosmo's first download/cache write of a V19 file (a v19_raw
-    SN 2006T load failed that way in the first run: partial file read by a second worker)."""
+    workers never race on sncosmo's first download of a file. sncosmo's DataMirror.abspath checks
+    os.path.exists and then writes the file in place (open(...,'wb'), no temp file + rename), so a
+    concurrent worker can read a half-written file. Precaution only: that is a plausible but
+    unconfirmed explanation of the one first-run v19-2006t failure (traceback was not captured).
+    Covers every source any worker can load (salt3, nugent-*, V19, the bb_supp UV-suppressed IIn
+    source, via TemplateLibrary.sources for every preset x class) and the six LSST bandpasses."""
     from cmsne.templates import TemplateLibrary, load_source
     names = set()
     for cfg in rds.PRESETS.values():
         lib = TemplateLibrary(cfg['template_set'], iin_model=cfg['iin_model'])
         for c in rds.CLASSES:
             names.update(lib.sources(c['source']))
+    import sncosmo
     for n in sorted(names):
         load_source(n)
+    for b in ('lsstu', 'lsstg', 'lsstr', 'lssti', 'lsstz', 'lssty'):
+        sncosmo.get_bandpass(b)
     print(f'prefetched {len(names)} templates', flush=True)
 
 
@@ -123,8 +163,8 @@ def main():
                              z_score=float((r['rate'] - b['rate']) / sig) if sig > 0 else None,
                              ess_alpha0=b['ess'], ess_alpha1=r['ess']))
     summary = dict(n=a.n, seed=a.seed,
-                   rows=[{k: v for k, v in r.items() if k not in ('attempted_z', 'detected_z')} for r in rows],
-                   mu_tilt_comparison=cmp_, z_cap_proposal=propose_caps(rows))
+                   rows=[{k: v for k, v in r.items() if k not in ('attempted_z', 'detected_z', 'detected_w')} for r in rows],
+                   mu_tilt_comparison=dict(note='z-scores are INDICATIVE only: sigma=sqrt(sum w^2) is unreliable at ESS 3-30, and both arms use the same seeds (seed+class index), so they are correlated, not independent', rows=cmp_), z_cap_proposal=propose_caps(rows))
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, 'smoke_summary.json'), 'w') as f:
         json.dump(summary, f, indent=1)
@@ -132,6 +172,7 @@ def main():
     print(f'{len(rows)} runs, {len(errs)} errors')
     for r in errs:
         print('ERR', r['preset'], r['cls'], r['error'])
+        print(r.get('traceback', ''))
     sys.exit(1 if errs else 0)
 
 
