@@ -48,7 +48,10 @@ T="${SLURM_ARRAY_TASK_ID:?run as an array job}"
 PRESET="${PRESETS[$((T / 10))]}"
 CLS=$((T % 10))
 N="${CMSNE_N:-1500000}"
-OUT="results/sens_${SLURM_ARRAY_JOB_ID}/${PRESET}"
+# CMSNE_SENS_DIR lets a resubmit write into an earlier run's directory, so a partial array
+# finished later still lands in one place. Only do that when the tree is byte-identical to the
+# one the first attempt ran from -- otherwise the directory mixes code versions.
+OUT="results/${CMSNE_SENS_DIR:-sens_${SLURM_ARRAY_JOB_ID}}/${PRESET}"
 mkdir -p "$OUT" slurm_logs
 
 echo "host=$(hostname) task=$T preset=$PRESET class=$CLS n=$N out=$OUT"
