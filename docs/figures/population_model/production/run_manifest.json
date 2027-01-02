@@ -1,0 +1,32 @@
+{
+  "started_utc": "20261230T172058Z",
+  "git_commit": "c42bbd0",
+  "host": "bear-pg0104u05b",
+  "python": "3.9.6",
+  "sncosmo_version": "2.12.1",
+  "opsim_db": "/rds/projects/s/smithgp-lensed-transients/andres/opsim_data/baseline_v5.3.5_10yrs.db",
+  "preset": "v19_base_supp",
+  "config": {
+    "template_set": "v19",
+    "z_range_mode": "detectable",
+    "z_cap": null,
+    "igm": true,
+    "host_dust": "r14_vincenzi21",
+    "iin_model": "bb_supp",
+    "mu_tilt": 1.0
+  },
+  "n_per_class": 1500000,
+  "min_detections": 5,
+  "classes": [
+    "lensed_Ia",
+    "unlensed_Ia",
+    "unlensed_sn1bc",
+    "lensed_sn1bc",
+    "unlensed_sn2l",
+    "lensed_sn2l",
+    "unlensed_sn2n",
+    "lensed_sn2n",
+    "unlensed_sn2p",
+    "lensed_sn2p"
+  ]
+}
